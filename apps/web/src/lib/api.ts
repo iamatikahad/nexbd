@@ -1,5 +1,24 @@
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api';
 
+// Fail loudly in production builds if the API URL was never configured —
+// silently falling back to localhost breaks every deployed request.
+// Localhost API URLs are still allowed when the app itself is served from
+// localhost (local `next start` testing); they throw on any real domain.
+const isLocalOrigin =
+  typeof window !== 'undefined' &&
+  (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+const apiPointsToLocal = API_URL.includes('localhost') || API_URL.includes('127.0.0.1');
+if (
+  typeof window !== 'undefined' &&
+  process.env.NODE_ENV === 'production' &&
+  (!process.env.NEXT_PUBLIC_API_URL || (apiPointsToLocal && !isLocalOrigin))
+) {
+  throw new Error(
+    'NEXT_PUBLIC_API_URL is not configured for production. ' +
+      'Set it to the public API base URL (e.g. https://<host>/api) and rebuild.',
+  );
+}
+
 export interface ApiError {
   code: string;
   message: string | string[];

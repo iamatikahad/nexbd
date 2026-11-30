@@ -47,10 +47,22 @@ function MomentsInner() {
   const [storyPreview, setStoryPreview] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  // auth
+  // auth — never leave the page in infinite Loading
+  const [authError, setAuthError] = useState<'auth' | 'network' | null>(null);
+  const [authTick, setAuthTick] = useState(0);
   useEffect(() => {
-    apiFetch<any>('/users/me').then((u) => setUser(u ? { ...u, avatarUrl: u.avatar_url ?? u.avatarUrl } : null)).catch(() => setUser(null));
-  }, []);
+    let live = true;
+    setAuthError(null);
+    apiFetch<any>('/users/me')
+      .then((u) => { if (live) setUser(u ? { ...u, avatarUrl: u.avatar_url ?? u.avatarUrl } : null); })
+      .catch((e) => {
+        if (!live) return;
+        setUser(null);
+        const status = (e as any)?.status;
+        setAuthError(status === 401 || status === 403 ? 'auth' : 'network');
+      });
+    return () => { live = false; };
+  }, [authTick]);
 
   const resetFeed = useCallback(async () => {
     cursorRef.current = undefined;
@@ -83,6 +95,7 @@ function MomentsInner() {
 
   // tab loads
   useEffect(() => {
+    if (authError) { setLoading(false); return; }
     if (!user) return;
     let live = true;
     setLoading(true);
@@ -97,7 +110,10 @@ function MomentsInner() {
           setFollowing(users);
           const lists = await Promise.all(users.slice(0, 10).map((u) => fetchUserPosts(u.id, 5).catch(() => [] as Post[])));
           if (!live) return;
-          const merged = lists.flat().sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt));
+          const seen = new Set<number>();
+          const merged = lists.flat()
+            .filter((p) => (seen.has(p.id) ? false : (seen.add(p.id), true)))
+            .sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt));
           setFollowingPosts(merged);
         } else if (tab === 'trending') {
           const tags = await fetchTrendingTags();
@@ -125,7 +141,7 @@ function MomentsInner() {
       }
     })();
     return () => { live = false; };
-  }, [tab, user, activeTag, resetFeed]);
+  }, [tab, user, activeTag, resetFeed, authError]);
 
   // infinite scroll sentinel
   useEffect(() => {
@@ -203,13 +219,28 @@ function MomentsInner() {
         <div className="tabs" style={{ marginBottom: 20 }}>
           {TABS.map((t) => (
             <button key={t} className={`tab ${tab === t ? 'active' : ''}`} onClick={() => { setTab(t); setActiveTag(null); }}>
-              {t[0].toUpperCase() + t.slice(1)}
+              {t === 'trending' ? 'Explore' : t[0].toUpperCase() + t.slice(1)}
             </button>
           ))}
         </div>
 
-        {error && <div className="alert error" style={{ marginBottom: 16 }}>{error} <button className="btn ghost" onClick={refresh}>Retry</button></div>}
-        {loading && <div className="muted">Loading…</div>}
+        {authError && (
+          <div className="card" style={{ padding: 32, textAlign: 'center' }}>
+            <div style={{ fontWeight: 600, marginBottom: 8 }}>
+              {authError === 'auth' ? 'Session expired' : 'Could not reach the server'}
+            </div>
+            <div className="muted" style={{ marginBottom: 16 }}>
+              {authError === 'auth' ? 'Please sign in again to continue.' : 'Check your connection and try again.'}
+            </div>
+            {authError === 'auth' ? (
+              <a className="btn" href="/login">Go to login</a>
+            ) : (
+              <button className="btn" onClick={() => setAuthTick((t) => t + 1)}>Retry</button>
+            )}
+          </div>
+        )}
+        {error && !authError && <div className="alert error" style={{ marginBottom: 16 }}>{error} <button className="btn ghost" onClick={refresh}>Retry</button></div>}
+        {loading && !authError && <div className="muted">Loading…</div>}
 
         {/* Feed */}
         {tab === 'feed' && !loading && (

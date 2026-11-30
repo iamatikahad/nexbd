@@ -31,7 +31,7 @@ test.describe('moments QA', () => {
   test('tabs switch: following, trending, stories, saved, studio', async ({ page }) => {
     for (const tab of ['following', 'trending', 'stories', 'saved', 'studio']) {
       await gotoMoments(page, tab);
-      await expect(page.locator('.tabs .tab.active')).toContainText(new RegExp(tab, 'i'), { timeout: 10000 });
+      await expect(page.locator('.tabs .tab.active')).toContainText(tab === 'trending' ? /explore/i : new RegExp(tab, 'i'), { timeout: 10000 });
       await expect(page.locator('body')).not.toContainText('Application error');
     }
   });
@@ -68,6 +68,48 @@ test.describe('moments QA', () => {
     await ta.fill(marker);
     await page.locator('.card').first().locator('button', { hasText: /^Post$/ }).click();
     await expect(page.locator(`text=${marker}`).first()).toBeVisible({ timeout: 10000 });
+  });
+
+  test('unauthenticated user gets error state, not infinite loading', async ({ page }) => {
+    // force auth failure at the API layer (tokens are re-injected by beforeEach init script)
+    await page.route('**/api/users/me', (route) => route.fulfill({
+      status: 401, contentType: 'application/json',
+      body: JSON.stringify({ success: false, error: { code: 'UNAUTHORIZED', message: 'Invalid token' } }),
+    }));
+    await page.route('**/api/auth/refresh', (route) => route.fulfill({
+      status: 401, contentType: 'application/json',
+      body: JSON.stringify({ success: false, error: { code: 'UNAUTHORIZED', message: 'Invalid refresh' } }),
+    }));
+    await page.goto('/moments?tab=feed');
+    await page.waitForTimeout(4000);
+    const body = await page.locator('body').innerText();
+    // must resolve to *something* — error card, login redirect, or auth wall — never stuck on Loading…
+    const stillLoading = await page.locator('text=Loading…').count();
+    expect(stillLoading).toBe(0);
+    expect(body).toMatch(/session expired|sign in|log in|could not reach|unauthorized|login/i);
+  });
+
+  test('following feed dedupes posts by id', async ({ page }) => {
+    await loginAs(page, USER.id, USER.pw);
+    // stub followees + overlapping user posts
+    await page.route('**/api/me/following', (route) => route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ success: true, data: [{ id: 2 }, { id: 3 }] }),
+    }));
+    const mkPost = (id: number) => ({
+      id, author_id: 2, text_content: `dup-check-${id}`, post_type: 'TEXT',
+      visibility: 'PUBLIC', like_count: 0, comment_count: 0, share_count: 0,
+      created_at: '2026-01-01T00:00:00Z', author_username: 'u2', author_name: 'U2',
+      media_ids: null, liked_by_me: 0, saved_by_me: 0,
+    });
+    await page.route('**/api/users/*/posts*', (route) => route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ success: true, data: [mkPost(101), mkPost(102)] }),
+    }));
+    await gotoMoments(page, 'following');
+    await page.waitForTimeout(3000);
+    const count = await page.locator('text=dup-check-101').count();
+    expect(count).toBe(1); // same post returned by both followees → rendered once
   });
 
   test('/studio redirects to moments studio tab', async ({ page }) => {

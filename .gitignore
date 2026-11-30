@@ -1,0 +1,17 @@
+node_modules/
+dist/
+.next/
+*.log
+.env
+apps/backend/storage/
+flutter/.dart_tool/
+.dart_tool/
+build/
+
+# test artifacts
+apps/web/test-results/
+apps/web/playwright-report/
+apps/web/e2e/.token-cache.json
+apps/web/e2e/shots/
+
+nul

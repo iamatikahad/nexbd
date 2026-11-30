@@ -1,0 +1,35 @@
+{
+  "auditDate": "2026-11-25",
+  "backendModules": [
+    "admin", "ai", "auth", "blood", "business", "chat", "commerce",
+    "community", "devplatform", "documents", "education", "emergency",
+    "entertainment", "family", "food", "friends", "geo", "health",
+    "healthcare", "media", "miniapps", "notifications", "payments",
+    "rewards", "rides", "services", "settings", "social", "specialdays",
+    "support", "travel", "users", "wallet"
+  ],
+  "backendModuleCount": 33,
+  "apiRouteDecoratorCount": 584,
+  "frontendRouteGroups": [
+    "account", "admin", "ai", "blood", "business", "calls", "chat",
+    "community", "dashboard", "deals", "developers", "emergency",
+    "explore", "family", "food", "forgot-password", "friends", "health",
+    "learn", "login", "market", "miniapps", "moments", "notifications",
+    "payments", "profile", "register", "rewards", "rides", "services",
+    "settings", "studio", "support", "travel", "u", "vault", "verify",
+    "video", "wallet"
+  ],
+  "frontendPageCount": 55,
+  "bloodSubpages": [
+    "profile", "donors", "requests", "requests/new", "requests/[id]",
+    "history", "camps", "card", "hospitals", "bloodbanks",
+    "organizations", "ambulance", "admin"
+  ],
+  "publicVerifyRoutes": ["/verify/blood/[code]", "/verify/cert/[code]", "/u/[username]"],
+  "migrations": 20,
+  "tests": {
+    "backend": "src/integration/api.integration.spec.ts present",
+    "e2eScript": "scripts/e2e.mjs (npm run test:e2e)",
+    "note": "Coverage is thin; expand per OPTIMIZATION_PLAN"
+  }
+}

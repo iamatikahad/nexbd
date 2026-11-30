@@ -6,6 +6,20 @@ import { Heart, MessageCircle, Share2, Bookmark } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { toggleLike, toggleSave, sharePost, signMedia, fetchComments, createComment, type Post, type RawComment } from '@/lib/moments';
 
+// avatar_url is a protected /api/media/:id/content path — needs a signed URL for <img>/<div> use
+function useSignedMedia(url?: string | null) {
+  const [src, setSrc] = useState<string | null>(null);
+  useEffect(() => {
+    if (!url) { setSrc(null); return; }
+    const m = url.match(/\/api\/media\/(\d+)\//);
+    if (!m) { setSrc(url); return; }
+    let live = true;
+    signMedia(parseInt(m[1], 10)).then((u) => { if (live) setSrc(u ?? url); }).catch(() => { if (live) setSrc(url); });
+    return () => { live = false; };
+  }, [url]);
+  return src;
+}
+
 interface Props {
   post: Post;
   currentUserId?: number;
@@ -112,7 +126,7 @@ function CommentRow({ c, depth }: { c: RawComment; depth: number }) {
   const body = c.text_content ?? '';
   return (
     <div style={{ marginLeft: depth * 24, marginBottom: 6 }}>
-      <Link href={`/profile/${c.user_id}`} className="muted" style={{ fontSize: 12, fontWeight: 600, textDecoration: 'none' }}>
+      <Link href={c.username ? `/u/${c.username}` : '/profile'} className="muted" style={{ fontSize: 12, fontWeight: 600, textDecoration: 'none' }}>
         {c.display_name || c.username || `User ${c.user_id}`}
       </Link>
       <div style={{ fontSize: 14 }}>{body}</div>
@@ -121,6 +135,7 @@ function CommentRow({ c, depth }: { c: RawComment; depth: number }) {
 }
 
 export default function PostCard({ post, currentUserId, onChanged }: Props) {
+  const avatarSrc = useSignedMedia(post.avatarUrl);
   const [liked, setLiked] = useState(post.liked);
   const [saved, setSaved] = useState(post.saved);
   const [likeCount, setLikeCount] = useState(post.likeCount);
@@ -176,14 +191,14 @@ export default function PostCard({ post, currentUserId, onChanged }: Props) {
   return (
     <div className="card" style={{ padding: 16 }}>
       <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginBottom: 8 }}>
-        <Link href={`/profile/${post.userId}`} style={{ textDecoration: 'none' }}>
+        <Link href={post.username ? `/u/${post.username}` : '/profile'} style={{ textDecoration: 'none' }}>
           <div style={{
             width: 40, height: 40, borderRadius: '50%', flexShrink: 0,
-            background: post.avatarUrl ? `url(${post.avatarUrl}) center/cover` : 'var(--brand)',
+            background: avatarSrc ? `url(${avatarSrc}) center/cover` : 'var(--brand)',
           }} />
         </Link>
         <div style={{ flex: 1, minWidth: 0 }}>
-          <Link href={`/profile/${post.userId}`} style={{ fontWeight: 600, color: 'var(--text)', textDecoration: 'none' }}>
+          <Link href={post.username ? `/u/${post.username}` : '/profile'} style={{ fontWeight: 600, color: 'var(--text)', textDecoration: 'none' }}>
             {post.displayName || post.username || `User ${post.userId}`}
           </Link>
           <div className="muted" style={{ fontSize: 12 }}>{timeAgo(post.createdAt)} · {post.visibility}</div>

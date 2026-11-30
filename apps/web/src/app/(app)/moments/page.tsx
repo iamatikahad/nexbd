@@ -49,7 +49,7 @@ function MomentsInner() {
 
   // auth
   useEffect(() => {
-    apiFetch<any>('/auth/me').then(setUser).catch(() => setUser(null));
+    apiFetch<any>('/users/me').then((u) => setUser(u ? { ...u, avatarUrl: u.avatar_url ?? u.avatarUrl } : null)).catch(() => setUser(null));
   }, []);
 
   const resetFeed = useCallback(async () => {

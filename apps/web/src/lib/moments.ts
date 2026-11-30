@@ -87,6 +87,16 @@ export interface Story {
 const csv = (s?: string | null) =>
   s ? s.split(',').map((x) => parseInt(x, 10)).filter((n) => !isNaN(n)) : [];
 
+// backend stores avatar/media URLs as relative /api/... paths — resolve to API origin
+export function resolveApiUrl(u?: string | null): string | undefined {
+  if (!u) return undefined;
+  if (u.startsWith('/')) {
+    const base = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api').replace(/\/api\/?$/, '');
+    return `${base}${u}`;
+  }
+  return u;
+}
+
 export function mapPost(r: RawPost): Post {
   return {
     id: r.id,
@@ -103,7 +113,7 @@ export function mapPost(r: RawPost): Post {
     saved: !!r.saved_by_me,
     username: r.author_username,
     displayName: r.author_name,
-    avatarUrl: r.author_avatar ?? undefined,
+    avatarUrl: resolveApiUrl(r.author_avatar),
   };
 }
 
@@ -117,7 +127,7 @@ export function mapStory(r: RawStory): Story {
     expiresAt: r.expires_at,
     username: r.author_username,
     displayName: r.author_name,
-    avatarUrl: r.author_avatar ?? undefined,
+    avatarUrl: resolveApiUrl(r.author_avatar),
   };
 }
 
@@ -228,7 +238,14 @@ export async function viewStory(id: number) {
 export async function signMedia(id: number): Promise<string | null> {
   try {
     const r = await apiFetch<{ url?: string; signedUrl?: string }>(`/media/${id}/sign`);
-    return r?.signedUrl ?? r?.url ?? null;
+    const u = r?.signedUrl ?? r?.url ?? null;
+    if (!u) return null;
+    // backend returns a relative /api/... path — resolve against the API origin
+    if (u.startsWith('/')) {
+      const base = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api').replace(/\/api\/?$/, '');
+      return `${base}${u}`;
+    }
+    return u;
   } catch {
     return null;
   }

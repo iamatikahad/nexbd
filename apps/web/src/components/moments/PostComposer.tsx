@@ -1,7 +1,20 @@
 'use client';
 
-import { useRef, useState } from 'react';
-import { createPost, uploadMedia } from '@/lib/moments';
+import { useEffect, useRef, useState } from 'react';
+import { createPost, uploadMedia, signMedia } from '@/lib/moments';
+
+function useSignedMedia(url?: string | null) {
+  const [src, setSrc] = useState<string | null>(null);
+  useEffect(() => {
+    if (!url) { setSrc(null); return; }
+    const m = url.match(/\/api\/media\/(\d+)\//);
+    if (!m) { setSrc(url); return; }
+    let live = true;
+    signMedia(parseInt(m[1], 10)).then((u) => { if (live) setSrc(u ?? url); }).catch(() => { if (live) setSrc(url); });
+    return () => { live = false; };
+  }, [url]);
+  return src;
+}
 
 interface Props {
   user: { displayName?: string; avatarUrl?: string } | null;
@@ -9,6 +22,7 @@ interface Props {
 }
 
 export default function PostComposer({ user, onPostCreated }: Props) {
+  const avatarSrc = useSignedMedia(user?.avatarUrl);
   const [text, setText] = useState('');
   const [visibility, setVisibility] = useState<'PUBLIC' | 'FRIENDS' | 'PRIVATE'>('PUBLIC');
   const [files, setFiles] = useState<File[]>([]);
@@ -60,7 +74,7 @@ export default function PostComposer({ user, onPostCreated }: Props) {
       <div style={{ display: 'flex', gap: 10, marginBottom: 10 }}>
         <div style={{
           width: 40, height: 40, borderRadius: '50%', flexShrink: 0,
-          background: user?.avatarUrl ? `url(${user.avatarUrl}) center/cover` : 'var(--brand)',
+          background: avatarSrc ? `url(${avatarSrc}) center/cover` : 'var(--brand)',
         }} />
         <textarea
           value={text}

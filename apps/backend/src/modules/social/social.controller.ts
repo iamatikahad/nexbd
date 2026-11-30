@@ -32,10 +32,15 @@ export class SocialController {
     return this.social.createPost(me, dto);
   }
 
-  // must precede posts/:id — 'saved' would otherwise parse as an int id
+  // must precede posts/:id — 'saved'/'archived' would otherwise parse as an int id
   @Get('posts/saved')
   saved(@CurrentUser() me: AuthUser, @Query('limit') limit?: string) {
     return this.social.savedPosts(me, limit ? parseInt(limit, 10) : 20);
+  }
+
+  @Get('posts/archived')
+  archived(@CurrentUser() me: AuthUser, @Query('limit') limit?: string) {
+    return this.social.archivedPosts(me, limit ? parseInt(limit, 10) : 50);
   }
 
   @Get('posts/:id')

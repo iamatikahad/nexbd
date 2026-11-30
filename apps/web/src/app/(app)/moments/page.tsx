@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { apiFetch } from '@/lib/api';
 import { PageHeader } from '@/components/ui';
@@ -8,8 +8,10 @@ import MomentsSidebar from '@/components/moments/MomentsSidebar';
 import StoriesCarousel from '@/components/moments/StoriesCarousel';
 import PostComposer from '@/components/moments/PostComposer';
 import PostCard from '@/components/moments/PostCard';
+import StoryViewer from '@/components/moments/StoryViewer';
+import PeopleRail from '@/components/moments/PeopleRail';
 import {
-  fetchFeed, fetchFollowing, fetchUserPosts, fetchSavedPosts, fetchStories,
+  fetchFeed, fetchFollowing, fetchUserPosts, fetchSavedPosts, fetchStories, fetchArchivedPosts, mapPost, type RawPost,
   fetchTrendingTags, fetchPostsByTag, createStory, uploadMedia, viewStory, signMedia,
   type Post, type Story, type FollowedUser,
 } from '@/lib/moments';
@@ -26,6 +28,7 @@ function MomentsInner() {
   const [posts, setPosts] = useState<Post[]>([]);
   const [savedPosts, setSavedPosts] = useState<Post[]>([]);
   const [myPosts, setMyPosts] = useState<Post[]>([]);
+  const [archivedPosts, setArchivedPosts] = useState<Post[]>([]);
   const [following, setFollowing] = useState<FollowedUser[]>([]);
   const [followingPosts, setFollowingPosts] = useState<Post[]>([]);
   const [stories, setStories] = useState<Story[]>([]);
@@ -40,11 +43,17 @@ function MomentsInner() {
   const cursorRef = useRef<number | undefined>(undefined);
   const sentinelRef = useRef<HTMLDivElement>(null);
 
+  const [storyViewer, setStoryViewer] = useState<{ open: boolean; index: number }>({ open: false, index: 0 });
+  const [followIds, setFollowIds] = useState<Set<number>>(new Set());
+  const [highlightId, setHighlightId] = useState<number | null>(null);
+  const [deepPost, setDeepPost] = useState<Post | null>(null);
+
   const [showCreate, setShowCreate] = useState(false);
   const [showStoryForm, setShowStoryForm] = useState(false);
   const [storyCaption, setStoryCaption] = useState('');
   const [storyFile, setStoryFile] = useState<File | null>(null);
   const [storyPreview, setStoryPreview] = useState<string | null>(null);
+  const storyInputRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
 
   // auth — never leave the page in infinite Loading
@@ -63,6 +72,40 @@ function MomentsInner() {
       });
     return () => { live = false; };
   }, [authTick]);
+
+  // follow state for post cards (single fetch, shared Set)
+  useEffect(() => {
+    if (!user) return;
+    fetchFollowing().then((u) => setFollowIds(new Set(u.map((x) => x.id)))).catch(() => {});
+  }, [user]);
+
+  const onFollowToggle = useCallback((userId: number) => {
+    setFollowIds((prev) => {
+      const next = new Set(prev);
+      // backend toggles; we don't know direction here — PostCard refetches via onChanged,
+      // so flip optimistically and let the next fetch correct it
+      if (next.has(userId)) next.delete(userId); else next.add(userId);
+      return next;
+    });
+  }, []);
+
+  // deep link: /moments?post=:id
+  useEffect(() => {
+    const raw = new URLSearchParams(window.location.search).get('post');
+    const pid = raw ? parseInt(raw, 10) : NaN;
+    if (!pid) return;
+    setHighlightId(pid);
+    apiFetch<RawPost>(`/posts/${pid}`)
+      .then((r) => { if (r) setDeepPost(mapPost(r)); })
+      .catch(() => setDeepPost(null));
+  }, []);
+
+  // scroll to highlighted post once rendered
+  useEffect(() => {
+    if (!highlightId) return;
+    const el = document.getElementById(`post-${highlightId}`);
+    if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); setTimeout(() => setHighlightId(null), 4000); }
+  }, [highlightId, posts, deepPost]);
 
   const resetFeed = useCallback(async () => {
     cursorRef.current = undefined;
@@ -126,13 +169,15 @@ function MomentsInner() {
         } else if (tab === 'saved') {
           setSavedPosts(await fetchSavedPosts());
         } else if (tab === 'studio') {
-          const [mp, st] = await Promise.all([
+          const [mp, st, ap] = await Promise.all([
             fetchUserPosts(user.id, 50).catch(() => [] as Post[]),
             fetchStories().catch(() => [] as Story[]),
+            fetchArchivedPosts(50).catch(() => [] as Post[]),
           ]);
           if (!live) return;
           setMyPosts(mp);
           setStories(st);
+          setArchivedPosts(ap);
         }
       } catch (e: any) {
         if (live) setError(e?.message || 'Failed to load');
@@ -187,6 +232,18 @@ function MomentsInner() {
     tab === 'studio' ? myPosts :
     [];
 
+  // group stories by author so the viewer plays each user's stories in sequence
+  const viewerStories = useMemo(() => {
+    const order: number[] = [];
+    const map = new Map<number, Story[]>();
+    stories.forEach((s) => {
+      const k = s.userId ?? 0;
+      if (!map.has(k)) { map.set(k, []); order.push(k); }
+      map.get(k)!.push(s);
+    });
+    return order.flatMap((k) => map.get(k)!);
+  }, [stories]);
+
   return (
     <div className="moments-layout">
       <MomentsSidebar />
@@ -195,24 +252,10 @@ function MomentsInner() {
         <PageHeader title="Moments" sub="Community posts, stories and trending topics" />
 
         {/* Create */}
-        <div style={{ marginBottom: 16, position: 'relative' }}>
-          <button className="btn" style={{ width: '100%', padding: '12px 16px', fontWeight: 600 }} onClick={() => setShowCreate(!showCreate)}>
+        <div style={{ marginBottom: 16 }}>
+          <button className="btn" style={{ width: '100%', padding: '12px 16px', fontWeight: 600 }} onClick={() => setShowCreate(true)}>
             + Create
           </button>
-          {showCreate && (
-            <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, marginTop: 8, background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 12, boxShadow: '0 4px 20px rgba(0,0,0,.15)', zIndex: 100, overflow: 'hidden' }}>
-              {[
-                { label: 'Create Post', action: () => { setTab('feed'); setShowCreate(false); window.setTimeout(() => document.querySelector<HTMLTextAreaElement>('.moments-center textarea')?.focus(), 50); } },
-                { label: 'Create Story', action: () => { setShowStoryForm(true); setShowCreate(false); } },
-              ].map((i) => (
-                <button key={i.label} onClick={i.action} style={{ display: 'block', width: '100%', textAlign: 'left', padding: '12px 16px', border: 'none', background: 'transparent', cursor: 'pointer', fontSize: 14 }}
-                  onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--bg-secondary)')}
-                  onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}>
-                  {i.label}
-                </button>
-              ))}
-            </div>
-          )}
         </div>
 
         {/* Tabs */}
@@ -246,8 +289,13 @@ function MomentsInner() {
         {tab === 'feed' && !loading && (
           <>
             <PostComposer user={user} onPostCreated={resetFeed} />
-            <StoriesCarousel stories={stories.slice(0, 20)} onCreateStory={() => setShowStoryForm(true)} />
-            {currentPosts.map((p) => <PostCard key={p.id} post={p} currentUserId={user?.id} onChanged={resetFeed} />)}
+            <StoriesCarousel stories={viewerStories.slice(0, 20)} onCreateStory={() => setShowStoryForm(true)}
+              onOpenStory={(i) => setStoryViewer({ open: true, index: i })} />
+            {currentPosts.map((p) => (
+              <PostCard key={p.id} post={p} currentUserId={user?.id} onChanged={resetFeed}
+                isFollowing={followIds.has(p.userId)} onFollowToggle={onFollowToggle}
+                highlight={highlightId === p.id} postDomId={`post-${p.id}`} />
+            ))}
             <div ref={sentinelRef} style={{ height: 1 }} />
             {loadingMore && <div className="muted" style={{ textAlign: 'center', padding: 16 }}>Loading more…</div>}
             {endOfFeed && posts.length > 0 && <div className="muted" style={{ textAlign: 'center', padding: 16 }}>You're all caught up</div>}
@@ -265,7 +313,7 @@ function MomentsInner() {
         {tab === 'following' && !loading && (
           <>
             {following.length === 0 && <div className="card muted" style={{ padding: 32, textAlign: 'center' }}>You aren't following anyone yet</div>}
-            {followingPosts.map((p) => <PostCard key={p.id} post={p} currentUserId={user?.id} onChanged={() => setTab('following')} />)}
+            {followingPosts.map((p) => <PostCard key={p.id} post={p} currentUserId={user?.id} onChanged={() => setTab('following')} isFollowing onFollowToggle={onFollowToggle} postDomId={`post-${p.id}`} />)}
             {following.length > 0 && followingPosts.length === 0 && <div className="card muted" style={{ padding: 32, textAlign: 'center' }}>No posts from people you follow</div>}
           </>
         )}
@@ -286,7 +334,7 @@ function MomentsInner() {
             ) : (
               <>
                 <button className="btn ghost" onClick={() => setActiveTag(null)} style={{ marginBottom: 12 }}>← All trending</button>
-                {(tagPosts ?? []).map((p) => <PostCard key={p.id} post={p} currentUserId={user?.id} />)}
+                {(tagPosts ?? []).map((p) => <PostCard key={p.id} post={p} currentUserId={user?.id} isFollowing={followIds.has(p.userId)} onFollowToggle={onFollowToggle} postDomId={`post-${p.id}`} />)}
                 {tagPosts && tagPosts.length === 0 && <div className="card muted" style={{ padding: 32, textAlign: 'center' }}>No posts for #{activeTag}</div>}
               </>
             )}
@@ -301,7 +349,7 @@ function MomentsInner() {
         {/* Saved */}
         {tab === 'saved' && !loading && (
           <>
-            {savedPosts.map((p) => <PostCard key={p.id} post={p} currentUserId={user?.id} />)}
+            {savedPosts.map((p) => <PostCard key={p.id} post={p} currentUserId={user?.id} isFollowing={followIds.has(p.userId)} onFollowToggle={onFollowToggle} postDomId={`post-${p.id}`} />)}
             {savedPosts.length === 0 && <div className="card muted" style={{ padding: 40, textAlign: 'center' }}>No saved posts</div>}
           </>
         )}
@@ -311,12 +359,17 @@ function MomentsInner() {
           <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
             <section>
               <h3 style={{ marginBottom: 12 }}>My Posts</h3>
-              {myPosts.map((p) => <PostCard key={p.id} post={p} currentUserId={user?.id} />)}
+              {myPosts.map((p) => <PostCard key={p.id} post={p} currentUserId={user?.id} postDomId={`post-${p.id}`} />)}
               {myPosts.length === 0 && <div className="card muted" style={{ padding: 24, textAlign: 'center' }}>No posts yet</div>}
             </section>
             <section>
               <h3 style={{ marginBottom: 12 }}>My Stories</h3>
               <StoriesView stories={stories.filter((s) => s.userId === user?.id)} />
+            </section>
+            <section>
+              <h3 style={{ marginBottom: 12 }}>Archived Posts</h3>
+              {archivedPosts.map((p) => <PostCard key={p.id} post={p} currentUserId={user?.id} onChanged={() => setTab('studio')} postDomId={`post-${p.id}`} />)}
+              {archivedPosts.length === 0 && <div className="card muted" style={{ padding: 24, textAlign: 'center' }}>No archived posts</div>}
             </section>
             <section className="card" style={{ padding: 20 }}>
               <h3 style={{ marginBottom: 8 }}>Analytics</h3>
@@ -328,6 +381,7 @@ function MomentsInner() {
 
       {/* Right rail */}
       <div className="moments-right desktop-only">
+        <PeopleRail meId={user?.id} excludeIds={followIds} />
         <div className="card" style={{ padding: 16 }}>
           <div style={{ fontWeight: 600, marginBottom: 10 }}>Trending</div>
           {trending.slice(0, 8).map((t) => (
@@ -339,24 +393,105 @@ function MomentsInner() {
         </div>
       </div>
 
+      {/* Deep-linked post that isn't in the current feed */}
+      {deepPost && tab === 'feed' && !currentPosts.some((p) => p.id === deepPost.id) && (
+        <div style={{ marginBottom: 12 }}>
+          <div className="muted" style={{ fontSize: 12, marginBottom: 6 }}>Linked post</div>
+          <PostCard post={deepPost} currentUserId={user?.id} onChanged={resetFeed}
+            isFollowing={followIds.has(deepPost.userId)} onFollowToggle={onFollowToggle}
+            highlight postDomId={`post-${deepPost.id}`} />
+        </div>
+      )}
+
+      {/* Story viewer */}
+      {storyViewer.open && viewerStories.length > 0 && (
+        <StoryViewer
+          stories={viewerStories}
+          startIndex={Math.min(storyViewer.index, viewerStories.length - 1)}
+          meId={user?.id ?? null}
+          onClose={() => setStoryViewer({ open: false, index: 0 })}
+        />
+      )}
+
+      {/* Create menu modal */}
+      {showCreate && (
+        <div className="overlay" onClick={() => setShowCreate(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 380 }}>
+            <div className="modal-header" style={{ alignItems: 'center' }}>
+              <h3 style={{ margin: 0 }}>What do you want to share?</h3>
+              <button className="btn ghost" onClick={() => setShowCreate(false)} aria-label="Close"
+                style={{ fontSize: 20, lineHeight: 1, padding: '4px 10px', color: 'var(--text-muted)' }}>×</button>
+            </div>
+            <div style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {[
+                {
+                  label: 'Create Post', desc: 'Share a photo, video or thought with your followers',
+                  icon: (
+                    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="var(--brand)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+                  ),
+                  action: () => { setTab('feed'); setShowCreate(false); window.setTimeout(() => document.querySelector<HTMLTextAreaElement>('.moments-center textarea')?.focus(), 80); },
+                },
+                {
+                  label: 'Create Story', desc: 'Share a moment that disappears after 24 hours',
+                  icon: (
+                    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#FF9500" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="1" fill="#FF9500"/></svg>
+                  ),
+                  action: () => { setShowStoryForm(true); setShowCreate(false); },
+                },
+              ].map((o) => (
+                <button key={o.label} onClick={o.action}
+                  style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '14px 16px', borderRadius: 12, border: '1px solid var(--border)', background: 'var(--bg-secondary)', cursor: 'pointer', textAlign: 'left', transition: 'transform .15s, box-shadow .15s' }}
+                  onMouseEnter={(e) => { e.currentTarget.style.transform = 'translateY(-1px)'; e.currentTarget.style.boxShadow = '0 4px 14px rgba(0,0,0,.12)'; }}
+                  onMouseLeave={(e) => { e.currentTarget.style.transform = 'none'; e.currentTarget.style.boxShadow = 'none'; }}>
+                  <div style={{ width: 44, height: 44, borderRadius: 12, background: 'var(--bg-card)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>{o.icon}</div>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontWeight: 600, fontSize: 14, color: 'var(--text)' }}>{o.label}</div>
+                    <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>{o.desc}</div>
+                  </div>
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--text-muted)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}><path d="m9 18 6-6-6-6"/></svg>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Story modal */}
       {showStoryForm && (
-        <div className="modal-backdrop" onClick={() => setShowStoryForm(false)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header"><h3>Create Story</h3><button className="btn ghost" onClick={() => setShowStoryForm(false)}>×</button></div>
-            <form onSubmit={submitStory}>
-              <div className="form-group">
-                <input type="file" accept="image/*,video/*" className="input" onChange={(e) => {
+        <div className="overlay" onClick={() => setShowStoryForm(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 420 }}>
+            <div className="modal-header"><h3>Create Story</h3><button className="btn ghost" onClick={() => setShowStoryForm(false)} aria-label="Close">×</button></div>
+            <form onSubmit={submitStory} style={{ padding: 20 }}>
+              <input ref={storyInputRef} type="file" accept="image/*,video/*" hidden
+                onChange={(e) => {
                   const f = e.target.files?.[0] ?? null;
                   setStoryFile(f);
                   if (f) { const r = new FileReader(); r.onloadend = () => setStoryPreview(r.result as string); r.readAsDataURL(f); }
+                  e.target.value = '';
                 }} />
-              </div>
-              {storyPreview && <img src={storyPreview} alt="" style={{ width: '100%', maxHeight: 240, objectFit: 'cover', borderRadius: 8, marginBottom: 12 }} />}
+              {storyPreview ? (
+                <div style={{ position: 'relative', borderRadius: 12, overflow: 'hidden', marginBottom: 14, background: '#000' }}>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={storyPreview} alt="Story preview" style={{ width: '100%', maxHeight: 320, objectFit: 'contain', display: 'block' }} />
+                  <button type="button" className="btn ghost" onClick={() => { setStoryFile(null); setStoryPreview(null); }}
+                    style={{ position: 'absolute', top: 8, right: 8, background: 'rgba(0,0,0,.55)', color: '#fff', borderRadius: '50%', width: 30, height: 30, padding: 0 }}>×</button>
+                  <div className="muted" style={{ position: 'absolute', bottom: 8, left: 10, color: '#fff', fontSize: 12, textShadow: '0 1px 3px rgba(0,0,0,.7)' }}>{storyFile?.name}</div>
+                </div>
+              ) : (
+                <button type="button" onClick={() => storyInputRef.current?.click()}
+                  style={{ width: '100%', padding: '36px 16px', borderRadius: 12, border: '2px dashed var(--border)', background: 'var(--bg-secondary)', cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, marginBottom: 14 }}>
+                  <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="var(--brand)" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
+                  <span style={{ fontWeight: 600, fontSize: 14, color: 'var(--text)' }}>Add photo or video</span>
+                  <span className="muted" style={{ fontSize: 12 }}>Tap to choose from your device</span>
+                </button>
+              )}
               <div className="form-group">
-                <input className="input" placeholder="Caption (optional)" value={storyCaption} onChange={(e) => setStoryCaption(e.target.value)} />
+                <input className="input" placeholder="Write a caption…" value={storyCaption} onChange={(e) => setStoryCaption(e.target.value)} />
               </div>
-              <button className="btn" type="submit" disabled={busy}>{busy ? 'Posting…' : 'Share story'}</button>
+              <button className="btn" type="submit" disabled={busy || (!storyFile && !storyCaption.trim())} style={{ width: '100%' }}>
+                {busy ? 'Sharing…' : 'Share to story'}
+              </button>
+              <div className="muted" style={{ fontSize: 11, textAlign: 'center', marginTop: 10 }}>Stories expire after 24 hours</div>
             </form>
           </div>
         </div>

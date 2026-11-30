@@ -13,11 +13,14 @@ import { CreateCommentDto, CreatePostDto, CreateStoryDto } from './dto/social.dt
 const POST_SELECT = `
   SELECT p.id, p.author_id, p.text_content, p.post_type, p.visibility,
          p.like_count, p.comment_count, p.share_count, p.created_at, p.updated_at,
+         p.is_pinned, p.is_archived,
          u.username AS author_username, u.display_name AS author_name, u.avatar_url AS author_avatar,
          (SELECT LISTAGG(pm.media_id, ',') WITHIN GROUP (ORDER BY pm.position)
           FROM post_media pm WHERE pm.post_id = p.id) AS media_ids,
          (SELECT COUNT(*) FROM post_likes pl WHERE pl.post_id = p.id AND pl.user_id = :viewer) AS liked_by_me,
-         (SELECT COUNT(*) FROM saved_posts sp WHERE sp.post_id = p.id AND sp.user_id = :viewer) AS saved_by_me
+         (SELECT COUNT(*) FROM saved_posts sp WHERE sp.post_id = p.id AND sp.user_id = :viewer) AS saved_by_me,
+         (SELECT pr.reaction FROM post_reactions pr WHERE pr.post_id = p.id AND pr.user_id = :viewer
+          FETCH FIRST 1 ROWS ONLY) AS my_reaction
   FROM posts p JOIN users u ON u.id = p.author_id`;
 
 @Injectable()
@@ -370,6 +373,17 @@ export class SocialService {
        JOIN saved_posts sp ON sp.post_id = p.id AND sp.user_id = :me
        WHERE p.is_deleted = 0
        ORDER BY sp.id DESC FETCH FIRST :lim ROWS ONLY`,
+      { me: me.id, viewer: me.id, lim },
+    );
+  }
+
+  /** Own archived posts — owner only, newest first */
+  async archivedPosts(me: AuthUser, limit = 50) {
+    const lim = Math.min(Math.max(limit, 1), 100);
+    return this.oracle.query(
+      `${POST_SELECT}
+       WHERE p.author_id = :me AND p.is_deleted = 0 AND p.is_archived = 1
+       ORDER BY p.id DESC FETCH FIRST :lim ROWS ONLY`,
       { me: me.id, viewer: me.id, lim },
     );
   }

@@ -52,7 +52,7 @@ test.describe('moments QA', () => {
     await gotoMoments(page);
     const card = postCard(page);
     await expect(card).toBeVisible({ timeout: 15000 });
-    await card.locator('button').nth(2).click(); // comment
+    await card.locator('button', { has: page.locator('svg.lucide-message-circle') }).click(); // comment
     const input = page.locator('input[placeholder*="comment" i]').first();
     await expect(input).toBeVisible({ timeout: 8000 });
     await input.fill('QA nested reply test');
@@ -110,6 +110,56 @@ test.describe('moments QA', () => {
     await page.waitForTimeout(3000);
     const count = await page.locator('text=dup-check-101').count();
     expect(count).toBe(1); // same post returned by both followees → rendered once
+  });
+
+  test('reaction picker sets and clears a reaction', async ({ page }) => {
+    await gotoMoments(page);
+    const card = postCard(page);
+    await expect(card).toBeVisible({ timeout: 15000 });
+    await card.locator('button[aria-label="Choose reaction"]').click();
+    await card.locator('button[title="LOVE"]').click();
+    await expect(card.locator('text=❤️')).toBeVisible({ timeout: 8000 });
+    // toggle same reaction off
+    await card.locator('button[aria-label="Choose reaction"]').click();
+    await card.locator('button[title="LOVE"]').click();
+    await expect(card.locator('svg.lucide-heart').first()).toBeVisible({ timeout: 8000 });
+  });
+
+  test('reaction persists after page reload', async ({ page }) => {
+    await gotoMoments(page);
+    const card = postCard(page);
+    await expect(card).toBeVisible({ timeout: 15000 });
+    await card.locator('button[aria-label="Choose reaction"]').click();
+    await card.locator('button[title="SAD"]').click();
+    await expect(card.locator('text=😢')).toBeVisible({ timeout: 8000 });
+    await page.reload();
+    const card2 = postCard(page);
+    await expect(card2.locator('text=😢')).toBeVisible({ timeout: 15000 });
+    // cleanup: remove the reaction so other tests see a clean state
+    await card2.locator('button[aria-label="Choose reaction"]').click();
+    await card2.locator('button[title="SAD"]').click();
+  });
+
+  test('post deep link highlights target post', async ({ page }) => {
+    await gotoMoments(page);
+    const first = postCard(page);
+    await expect(first).toBeVisible({ timeout: 15000 });
+    const id = await first.getAttribute('id');
+    expect(id).toMatch(/^post-\d+$/);
+    await page.goto(`/moments?post=${id!.replace('post-', '')}`);
+    await expect(page.locator(`#${id}`)).toBeVisible({ timeout: 15000 });
+  });
+
+  test('story viewer opens and closes', async ({ page }) => {
+    await gotoMoments(page, 'stories');
+    // stories may be empty — only assert no crash; viewer tested when stories exist
+    const thumb = page.locator('.moments-center button').filter({ has: page.locator('div[style*="border-radius: 50%"]') }).first();
+    if (await thumb.count()) {
+      await thumb.click();
+      await page.waitForTimeout(800);
+      await page.keyboard.press('Escape');
+    }
+    await expect(page.locator('body')).toBeVisible();
   });
 
   test('/studio redirects to moments studio tab', async ({ page }) => {

@@ -67,6 +67,9 @@ export interface Post {
   shareCount: number;
   liked: boolean;
   saved: boolean;
+  isPinned?: boolean;
+  isArchived?: boolean;
+  myReaction?: string | null;
   username?: string;
   displayName?: string;
   avatarUrl?: string | null;
@@ -109,8 +112,11 @@ export function mapPost(r: RawPost): Post {
     likeCount: r.like_count ?? 0,
     commentCount: r.comment_count ?? 0,
     shareCount: r.share_count ?? 0,
-    liked: !!r.liked_by_me,
+    liked: !!r.liked_by_me || !!(r as any).my_reaction,
     saved: !!r.saved_by_me,
+    isPinned: !!(r as any).is_pinned,
+    isArchived: !!(r as any).is_archived,
+    myReaction: (r as any).my_reaction ?? null,
     username: r.author_username,
     displayName: r.author_name,
     avatarUrl: resolveApiUrl(r.author_avatar),
@@ -136,6 +142,11 @@ export async function fetchFeed(cursor?: number, limit = 20): Promise<Post[]> {
   const q = new URLSearchParams({ limit: String(limit) });
   if (cursor) q.set('cursor', String(cursor));
   const rows = await apiFetch<RawPost[]>(`/posts/feed?${q}`);
+  return (rows ?? []).map(mapPost);
+}
+
+export async function fetchArchivedPosts(limit = 50): Promise<Post[]> {
+  const rows = await apiFetch<RawPost[]>(`/posts/archived?limit=${limit}`);
   return (rows ?? []).map(mapPost);
 }
 
@@ -232,6 +243,47 @@ export async function createStory(mediaId: number | null, caption: string, visib
 export async function viewStory(id: number) {
   return apiFetch(`/stories/${id}/view`, { method: 'POST' });
 }
+
+// ---- Phase A: reactions, pin/archive, edit, follow, comments delete, discovery ----
+export type Reaction = 'LIKE' | 'LOVE' | 'CARE' | 'HAHA' | 'WOW' | 'SAD' | 'ANGRY';
+export const REACTION_EMOJI: Record<Reaction, string> = {
+  LIKE: '👍', LOVE: '❤️', CARE: '🤗', HAHA: '😂', WOW: '😮', SAD: '😢', ANGRY: '😡',
+};
+
+export interface ReactionSummary {
+  reactions?: { reaction: Reaction | string; count: number }[];
+  total?: number;
+  mine?: Reaction | string | null;
+  [k: string]: unknown;
+}
+export async function fetchReactions(postId: number) { return apiFetch<ReactionSummary>(`/posts/${postId}/reactions`); }
+export async function setReaction(postId: number, reaction: Reaction) { return apiFetch(`/posts/${postId}/react`, { method: 'POST', body: JSON.stringify({ reaction }) }); }
+export async function clearReaction(postId: number) { return apiFetch(`/posts/${postId}/react`, { method: 'DELETE' }); }
+
+export async function setPostFlag(postId: number, flag: 'pin' | 'archive', value: boolean) {
+  return apiFetch(`/posts/${postId}/${flag}`, { method: 'POST', body: JSON.stringify({ value }) });
+}
+export async function permanentDeletePost(postId: number) { return apiFetch(`/posts/${postId}/permanent`, { method: 'DELETE' }); }
+export async function editPost(postId: number, text: string, visibility?: string) {
+  return apiFetch(`/posts/${postId}`, { method: 'PUT', body: JSON.stringify({ text, visibility }) });
+}
+
+export interface FollowStatus { following?: boolean; isFollowing?: boolean; [k: string]: unknown }
+export async function followUserToggle(userId: number) { return apiFetch(`/users/${userId}/follow`, { method: 'POST' }); }
+export async function fetchFollowers(userId: number) { return apiFetch(`/users/${userId}/followers`); }
+export async function fetchUserFollowing(userId: number) { return apiFetch(`/users/${userId}/following`); }
+
+export async function deleteCommentById(id: number) { return apiFetch(`/comments/${id}`, { method: 'DELETE' }); }
+
+export interface SearchUser { id: number; username?: string; display_name?: string; avatar_url?: string | null; [k: string]: unknown }
+export async function searchUsers(q: string, limit = 20) { return apiFetch<SearchUser[]>(`/users/search?q=${encodeURIComponent(q)}&limit=${limit}`); }
+export async function fetchOnlineUsers(ids?: number[]) {
+  const q = ids?.length ? `?ids=${ids.join(',')}` : '';
+  return apiFetch(`/users/online${q}`);
+}
+
+export async function reactToStory(storyId: number, reaction: string) { return apiFetch(`/stories/${storyId}/react`, { method: 'POST', body: JSON.stringify({ reaction }) }); }
+export async function fetchStoryReactions(storyId: number) { return apiFetch(`/stories/${storyId}/reactions`); }
 
 // ---- Media signed/content URL for rendering ----
 // /media/:id/content requires JWT (img tags can't send headers) → use /media/:id/sign for a URL.

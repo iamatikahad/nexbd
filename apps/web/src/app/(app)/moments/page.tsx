@@ -1,711 +1,382 @@
 'use client';
 
-import { useEffect, useState, useCallback } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { apiFetch } from '@/lib/api';
-import { fetchFeed, fetchStories, createPost, createStory, uploadMedia, toggleLike, toggleSave, sharePost, deletePost, fetchUserPosts, signMedia, type Post, type Story } from '@/lib/moments';
 import { PageHeader } from '@/components/ui';
-import { Heart, MessageCircle, Share, Bookmark, Plus, Video, Mic, Radio } from 'lucide-react';
 import MomentsSidebar from '@/components/moments/MomentsSidebar';
 import StoriesCarousel from '@/components/moments/StoriesCarousel';
 import PostComposer from '@/components/moments/PostComposer';
 import PostCard from '@/components/moments/PostCard';
-import TrendingTopics from '@/components/moments/TrendingTopics';
-import CreatorStudioDashboard from '@/components/moments/CreatorStudioDashboard';
+import {
+  fetchFeed, fetchFollowing, fetchUserPosts, fetchSavedPosts, fetchStories,
+  fetchTrendingTags, fetchPostsByTag, createStory, uploadMedia, viewStory, signMedia,
+  type Post, type Story, type FollowedUser,
+} from '@/lib/moments';
 
-interface Post {
-  id: number;
-  userId: number;
-  content: string;
-  mediaUrl?: string;
-  mediaUrls?: string[];
-  visibility: string;
-  createdAt: string;
-  likeCount: number;
-  commentCount: number;
-  shareCount: number;
-  liked?: boolean;
-  saved?: boolean;
-  username?: string;
-  displayName?: string;
-  avatarUrl?: string;
-  isVerified?: boolean;
-}
+type Tab = 'feed' | 'following' | 'trending' | 'stories' | 'saved' | 'studio';
+const TABS: Tab[] = ['feed', 'following', 'trending', 'stories', 'saved', 'studio'];
 
-interface Story {
-  id: number;
-  userId: number;
-  mediaUrl?: string;
-  caption?: string;
-  createdAt: string;
-  expiresAt: string;
-  username?: string;
-  displayName?: string;
-  avatarUrl?: string;
-}
-
-interface Video {
-  id: number;
-  title: string;
-  description?: string;
-  mediaUrl?: string;
-  thumbnailUrl?: string;
-  status: string;
-  viewCount: number;
-  likeCount: number;
-  commentCount: number;
-  createdAt: string;
-}
-
-interface Podcast {
-  id: number;
-  title: string;
-  description?: string;
-  coverImageUrl?: string;
-  status: string;
-  episodeCount: number;
-  createdAt: string;
-}
-
-interface LiveStream {
-  id: number;
-  title: string;
-  description?: string;
-  status: string;
-  viewerCount: number;
-  startedAt?: string;
-  endedAt?: string;
-}
-
-export default function MomentsPage() {
+function MomentsInner() {
   const searchParams = useSearchParams();
+  const initialTab = (searchParams.get('tab') as Tab) || 'feed';
+  const [tab, setTab] = useState<Tab>(TABS.includes(initialTab) ? initialTab : 'feed');
+
   const [user, setUser] = useState<any>(null);
   const [posts, setPosts] = useState<Post[]>([]);
-  const [saved, setSaved] = useState<Post[]>([]);
+  const [savedPosts, setSavedPosts] = useState<Post[]>([]);
+  const [myPosts, setMyPosts] = useState<Post[]>([]);
+  const [following, setFollowing] = useState<FollowedUser[]>([]);
+  const [followingPosts, setFollowingPosts] = useState<Post[]>([]);
   const [stories, setStories] = useState<Story[]>([]);
   const [trending, setTrending] = useState<{ tag: string; count: number }[]>([]);
-  const [videos, setVideos] = useState<Video[]>([]);
-  const [podcasts, setPodcasts] = useState<Podcast[]>([]);
-  const [liveStreams, setLiveStreams] = useState<LiveStream[]>([]);
-  const [tab, setTab] = useState(searchParams.get('tab') || 'feed');
+  const [tagPosts, setTagPosts] = useState<Post[] | null>(null);
+  const [activeTag, setActiveTag] = useState<string | null>(null);
+
   const [loading, setLoading] = useState(true);
-  const [showCreateMenu, setShowCreateMenu] = useState(false);
-  const [showStoryForm, setShowStoryForm] = useState(false);
-  const [showPostForm, setShowPostForm] = useState(false);
-  const [showVideoForm, setShowVideoForm] = useState(false);
-  const [showLiveForm, setShowLiveForm] = useState(false);
-  const [showPodcastForm, setShowPodcastForm] = useState(false);
-  const [content, setContent] = useState('');
-  const [visibility, setVisibility] = useState('PUBLIC');
-  const [photo, setPhoto] = useState<File | null>(null);
-  const [storyCaption, setStoryCaption] = useState('');
-  const [storyPhoto, setStoryPhoto] = useState<File | null>(null);
-  const [storyHours, setStoryHours] = useState(24);
-  const [videoTitle, setVideoTitle] = useState('');
-  const [videoDesc, setVideoDesc] = useState('');
-  const [videoFile, setVideoFile] = useState<File | null>(null);
-  const [liveTitle, setLiveTitle] = useState('');
-  const [liveDesc, setLiveDesc] = useState('');
-  const [podcastTitle, setPodcastTitle] = useState('');
-  const [podcastDesc, setPodcastDesc] = useState('');
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [endOfFeed, setEndOfFeed] = useState(false);
   const [error, setError] = useState('');
+  const cursorRef = useRef<number | undefined>(undefined);
+  const sentinelRef = useRef<HTMLDivElement>(null);
+
+  const [showCreate, setShowCreate] = useState(false);
+  const [showStoryForm, setShowStoryForm] = useState(false);
+  const [storyCaption, setStoryCaption] = useState('');
+  const [storyFile, setStoryFile] = useState<File | null>(null);
+  const [storyPreview, setStoryPreview] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const loadPosts = useCallback(async () => {
-    try {
-      const data = await apiFetch<Post[]>('/social/posts');
-      setPosts(data);
-    } catch (err: any) {
-      setError(err.message || 'Failed to load posts');
-    }
-  }, []);
-
-  const loadSaved = useCallback(async () => {
-    try {
-      const data = await apiFetch<Post[]>('/social/posts/saved');
-      setSaved(data);
-    } catch (err) {
-      // silently fail
-    }
-  }, []);
-
-  const loadStories = useCallback(async () => {
-    try {
-      const data = await apiFetch<Story[]>('/social/stories');
-      setStories(data);
-    } catch (err) {
-      // silently fail
-    }
-  }, []);
-
-  const loadTrending = useCallback(async () => {
-    try {
-      const data = await apiFetch<{ tag: string; count: number }[]>('/social/trending');
-      setTrending(data);
-    } catch (err) {
-      // silently fail
-    }
-  }, []);
-
-  const loadStudio = useCallback(async () => {
-    try {
-      const [videosData, podcastsData, liveData] = await Promise.all([
-        apiFetch<Video[]>('/studio/videos'),
-        apiFetch<Podcast[]>('/studio/podcasts'),
-        apiFetch<LiveStream[]>('/studio/live'),
-      ]);
-      setVideos(videosData || []);
-      setPodcasts(podcastsData || []);
-      setLiveStreams(liveData || []);
-    } catch (err) {
-      // silently fail
-    }
-  }, []);
-
+  // auth
   useEffect(() => {
-    // Load current user
     apiFetch<any>('/auth/me').then(setUser).catch(() => setUser(null));
   }, []);
 
+  const resetFeed = useCallback(async () => {
+    cursorRef.current = undefined;
+    setEndOfFeed(false);
+    setPosts([]);
+    const first = await fetchFeed(undefined, 20);
+    setPosts(first);
+    if (first.length < 20) setEndOfFeed(true);
+    else cursorRef.current = first[first.length - 1].id;
+  }, []);
+
+  const loadMore = useCallback(async () => {
+    if (loadingMore || endOfFeed || tab !== 'feed') return;
+    setLoadingMore(true);
+    try {
+      const more = await fetchFeed(cursorRef.current, 20);
+      if (more.length === 0) { setEndOfFeed(true); return; }
+      setPosts((prev) => {
+        const seen = new Set(prev.map((p) => p.id));
+        return [...prev, ...more.filter((p) => !seen.has(p.id))];
+      });
+      cursorRef.current = more[more.length - 1].id;
+      if (more.length < 20) setEndOfFeed(true);
+    } catch (e: any) {
+      setError(e?.message || 'Failed to load more');
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [loadingMore, endOfFeed, tab]);
+
+  // tab loads
   useEffect(() => {
     if (!user) return;
+    let live = true;
     setLoading(true);
-    Promise.all([
-      loadPosts(),
-      loadSaved(),
-      loadStories(),
-      loadTrending(),
-      tab === 'studio' ? loadStudio() : Promise.resolve(),
-    ]).finally(() => setLoading(false));
-  }, [user, tab, loadPosts, loadSaved, loadStories, loadTrending, loadStudio]);
-
-  // Handle URL parameters for create actions
-  useEffect(() => {
-    const createParam = searchParams.get('create');
-    if (createParam === 'post') setShowPostForm(true);
-    if (createParam === 'story') setShowStoryForm(true);
-    if (createParam === 'video') setShowVideoForm(true);
-    if (createParam === 'live') setShowLiveForm(true);
-    if (createParam === 'podcast') setShowPodcastForm(true);
-  }, [searchParams]);
-
-  const submitPost = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setBusy(true);
     setError('');
-    try {
-      const form = new FormData();
-      form.append('content', content);
-      form.append('visibility', visibility);
-      if (photo) form.append('photo', photo);
-      await apiFetch('/social/posts', { method: 'POST', body: form });
-      setContent('');
-      setPhoto(null);
-      setShowPostForm(false);
-      loadPosts();
-    } catch (err: any) {
-      setError(err.message || 'Failed to post');
-    } finally {
-      setBusy(false);
-    }
+    (async () => {
+      try {
+        if (tab === 'feed') {
+          await resetFeed();
+        } else if (tab === 'following') {
+          const users = await fetchFollowing();
+          if (!live) return;
+          setFollowing(users);
+          const lists = await Promise.all(users.slice(0, 10).map((u) => fetchUserPosts(u.id, 5).catch(() => [] as Post[])));
+          if (!live) return;
+          const merged = lists.flat().sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt));
+          setFollowingPosts(merged);
+        } else if (tab === 'trending') {
+          const tags = await fetchTrendingTags();
+          if (!live) return;
+          setTrending(tags.map((t) => ({ tag: t.tag, count: t.usage_count ?? t.count ?? 0 })));
+          if (activeTag) setTagPosts(await fetchPostsByTag(activeTag));
+          else setTagPosts(null);
+        } else if (tab === 'stories') {
+          setStories(await fetchStories());
+        } else if (tab === 'saved') {
+          setSavedPosts(await fetchSavedPosts());
+        } else if (tab === 'studio') {
+          const [mp, st] = await Promise.all([
+            fetchUserPosts(user.id, 50).catch(() => [] as Post[]),
+            fetchStories().catch(() => [] as Story[]),
+          ]);
+          if (!live) return;
+          setMyPosts(mp);
+          setStories(st);
+        }
+      } catch (e: any) {
+        if (live) setError(e?.message || 'Failed to load');
+      } finally {
+        if (live) setLoading(false);
+      }
+    })();
+    return () => { live = false; };
+  }, [tab, user, activeTag, resetFeed]);
+
+  // infinite scroll sentinel
+  useEffect(() => {
+    const el = sentinelRef.current;
+    if (!el || tab !== 'feed') return;
+    const obs = new IntersectionObserver((entries) => {
+      if (entries[0].isIntersecting) loadMore();
+    }, { rootMargin: '400px' });
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, [tab, loadMore]);
+
+  const refresh = () => {
+    if (tab === 'feed') resetFeed();
+    else window.location.reload();
   };
 
   const submitStory = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!storyFile && !storyCaption.trim()) return;
     setBusy(true);
     setError('');
     try {
-      const form = new FormData();
-      form.append('caption', storyCaption);
-      form.append('expiresInHours', String(storyHours));
-      if (storyPhoto) form.append('photo', storyPhoto);
-      await apiFetch('/social/stories', { method: 'POST', body: form });
+      let mediaId: number | null = null;
+      if (storyFile) mediaId = (await uploadMedia(storyFile, 'STORY')).id;
+      await createStory(mediaId, storyCaption.trim());
       setStoryCaption('');
-      setStoryPhoto(null);
+      setStoryFile(null);
+      setStoryPreview(null);
       setShowStoryForm(false);
-      loadStories();
+      setStories(await fetchStories());
     } catch (err: any) {
-      setError(err.message || 'Failed to create story');
+      setError(err?.message || 'Failed to create story');
     } finally {
       setBusy(false);
     }
   };
 
-  const submitVideo = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setBusy(true);
-    setError('');
-    try {
-      const form = new FormData();
-      form.append('title', videoTitle);
-      form.append('description', videoDesc);
-      if (videoFile) form.append('media', videoFile);
-      await apiFetch('/studio/videos', { method: 'POST', body: form });
-      setVideoTitle('');
-      setVideoDesc('');
-      setVideoFile(null);
-      setShowVideoForm(false);
-      if (tab === 'studio') loadStudio();
-    } catch (err: any) {
-      setError(err.message || 'Failed to upload video');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const submitLive = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setBusy(true);
-    setError('');
-    try {
-      await apiFetch('/studio/live', { method: 'POST', body: JSON.stringify({ title: liveTitle, description: liveDesc }) });
-      setLiveTitle('');
-      setLiveDesc('');
-      setShowLiveForm(false);
-      if (tab === 'studio') loadStudio();
-    } catch (err: any) {
-      setError(err.message || 'Failed to create live stream');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const submitPodcast = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setBusy(true);
-    setError('');
-    try {
-      await apiFetch('/studio/podcasts', { method: 'POST', body: JSON.stringify({ title: podcastTitle, description: podcastDesc }) });
-      setPodcastTitle('');
-      setPodcastDesc('');
-      setShowPodcastForm(false);
-      if (tab === 'studio') loadStudio();
-    } catch (err: any) {
-      setError(err.message || 'Failed to create podcast');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const likePost = async (id: number) => {
-    try {
-      await apiFetch(`/social/posts/${id}/like`, { method: 'POST' });
-      loadPosts();
-    } catch (err) {
-      // silently fail
-    }
-  };
-
-  const commentPost = async (id: number) => {
-    const comment = prompt('Write a comment:');
-    if (!comment) return;
-    try {
-      await apiFetch(`/social/posts/${id}/comments`, { method: 'POST', body: JSON.stringify({ content: comment }) });
-      loadPosts();
-    } catch (err: any) {
-      setError(err.message || 'Failed to comment');
-    }
-  };
-
-  const sharePost = async (id: number) => {
-    try {
-      await apiFetch(`/social/posts/${id}/share`, { method: 'POST' });
-      loadPosts();
-    } catch (err) {
-      // silently fail
-    }
-  };
-
-  const savePost = async (id: number) => {
-    try {
-      await apiFetch(`/social/posts/${id}/save`, { method: 'POST' });
-      loadSaved();
-      loadPosts();
-    } catch (err) {
-      // silently fail
-    }
-  };
-
-  const deletePost = async (id: number) => {
-    if (!confirm('Delete this post?')) return;
-    try {
-      await apiFetch(`/social/posts/${id}`, { method: 'DELETE' });
-      loadPosts();
-    } catch (err: any) {
-      setError(err.message || 'Failed to delete');
-    }
-  };
-
-  const followUser = async (userId: number) => {
-    try {
-      await apiFetch(`/social/users/${userId}/follow`, { method: 'POST' });
-      loadPosts();
-    } catch (err) {
-      // silently fail
-    }
-  };
-
-  const currentList = tab === 'saved' ? saved : posts;
+  const currentPosts =
+    tab === 'feed' ? posts :
+    tab === 'following' ? followingPosts :
+    tab === 'saved' ? savedPosts :
+    tab === 'studio' ? myPosts :
+    [];
 
   return (
     <div className="moments-layout">
-      {/* Left Sidebar */}
-      <MomentsSidebar activeTab={tab} />
+      <MomentsSidebar />
 
-      {/* Center Feed */}
       <div className="moments-center">
         <PageHeader title="Moments" sub="Community posts, stories and trending topics" />
 
-        {/* Create Button */}
-        <div style={{ marginBottom: '16px', position: 'relative' }}>
-          <button
-            className="btn"
-            onClick={() => setShowCreateMenu(!showCreateMenu)}
-            style={{ width: '100%', padding: '12px 16px', fontSize: '15px', fontWeight: 600 }}
-          >
-            <Plus size={18} /> Create
+        {/* Create */}
+        <div style={{ marginBottom: 16, position: 'relative' }}>
+          <button className="btn" style={{ width: '100%', padding: '12px 16px', fontWeight: 600 }} onClick={() => setShowCreate(!showCreate)}>
+            + Create
           </button>
-          {showCreateMenu && (
-            <div
-              style={{
-                position: 'absolute',
-                top: '100%',
-                left: 0,
-                right: 0,
-                marginTop: '8px',
-                background: 'var(--bg-card)',
-                border: '1px solid var(--border)',
-                borderRadius: '12px',
-                boxShadow: '0 4px 20px rgba(0,0,0,0.15)',
-                zIndex: 100,
-                overflow: 'hidden',
-              }}
-            >
+          {showCreate && (
+            <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, marginTop: 8, background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 12, boxShadow: '0 4px 20px rgba(0,0,0,.15)', zIndex: 100, overflow: 'hidden' }}>
               {[
-                { label: 'Create Post', icon: 'message-circle', action: () => { setShowPostForm(true); setShowCreateMenu(false); } },
-                { label: 'Create Story', icon: 'image', action: () => { setShowStoryForm(true); setShowCreateMenu(false); } },
-                { label: 'Upload Video', icon: 'video', action: () => { setShowVideoForm(true); setShowCreateMenu(false); } },
-                { label: 'Go Live', icon: 'radio', action: () => { setShowLiveForm(true); setShowCreateMenu(false); } },
-                { label: 'Publish Podcast', icon: 'mic', action: () => { setShowPodcastForm(true); setShowCreateMenu(false); } },
-              ].map((item) => (
-                <button
-                  key={item.label}
-                  onClick={item.action}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '12px',
-                    width: '100%',
-                    padding: '12px 16px',
-                    border: 'none',
-                    background: 'transparent',
-                    textAlign: 'left',
-                    cursor: 'pointer',
-                    fontSize: '14px',
-                    transition: 'background 0.2s ease',
-                  }}
-                  onMouseEnter={(e) => e.currentTarget.style.background = 'var(--bg-secondary)'}
-                  onMouseLeave={(e) => e.currentTarget.style.background = 'transparent'}
-                >
-                  <span style={{ fontSize: '18px' }}>{item.icon === 'message-circle' ? '💬' : item.icon === 'image' ? '🖼️' : item.icon === 'video' ? '🎥' : item.icon === 'radio' ? '📡' : '🎙️'}</span>
-                  {item.label}
+                { label: 'Create Post', action: () => { setTab('feed'); setShowCreate(false); window.setTimeout(() => document.querySelector<HTMLTextAreaElement>('.moments-center textarea')?.focus(), 50); } },
+                { label: 'Create Story', action: () => { setShowStoryForm(true); setShowCreate(false); } },
+              ].map((i) => (
+                <button key={i.label} onClick={i.action} style={{ display: 'block', width: '100%', textAlign: 'left', padding: '12px 16px', border: 'none', background: 'transparent', cursor: 'pointer', fontSize: 14 }}
+                  onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--bg-secondary)')}
+                  onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}>
+                  {i.label}
                 </button>
               ))}
             </div>
           )}
         </div>
 
-        {/* Stories Carousel */}
-        {tab === 'feed' && (
-          <StoriesCarousel stories={stories} onCreateStory={() => setShowStoryForm(true)} />
-        )}
-
-        {/* Feed Tabs */}
-        <div className="tabs" style={{ marginBottom: '24px' }}>
-          <button className={`tab ${tab === 'feed' ? 'active' : ''}`} onClick={() => setTab('feed')}>
-            Feed
-          </button>
-          <button className={`tab ${tab === 'saved' ? 'active' : ''}`} onClick={() => setTab('saved')}>
-            Saved
-          </button>
-          <button className={`tab ${tab === 'trending' ? 'active' : ''}`} onClick={() => setTab('trending')}>
-            Trending
-          </button>
-          <button className={`tab ${tab === 'studio' ? 'active' : ''}`} onClick={() => setTab('studio')}>
-            Creator Studio
-          </button>
+        {/* Tabs */}
+        <div className="tabs" style={{ marginBottom: 20 }}>
+          {TABS.map((t) => (
+            <button key={t} className={`tab ${tab === t ? 'active' : ''}`} onClick={() => { setTab(t); setActiveTag(null); }}>
+              {t[0].toUpperCase() + t.slice(1)}
+            </button>
+          ))}
         </div>
 
-        {error && <div className="alert error" style={{ marginBottom: 16 }}>{error}</div>}
+        {error && <div className="alert error" style={{ marginBottom: 16 }}>{error} <button className="btn ghost" onClick={refresh}>Retry</button></div>}
         {loading && <div className="muted">Loading…</div>}
 
-        {/* Creator Studio Tab */}
-        {tab === 'studio' && <CreatorStudioDashboard user={user} />}
-
-        {/* Trending Tab */}
-        {tab === 'trending' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-            {trending.map((t) => (
-              <div key={t.tag} className="card" style={{ padding: '16px' }}>
-                <div style={{ fontWeight: 600, color: 'var(--brand)', marginBottom: '8px' }}>#{t.tag}</div>
-                <div className="muted">{t.count} posts</div>
-              </div>
-            ))}
-            {trending.length === 0 && !loading && (
-              <div className="card" style={{ padding: '40px', textAlign: 'center', color: 'var(--text-muted)' }}>
-                No trending topics yet
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Feed Tab */}
-        {tab === 'feed' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-            <PostComposer user={user} onPostCreated={loadPosts} />
-            {currentList.map((p) => (
-              <PostCard
-                key={p.id}
-                post={p}
-                currentUserId={user?.id}
-                onLike={likePost}
-                onComment={commentPost}
-                onShare={sharePost}
-                onSave={savePost}
-                onDelete={deletePost}
-              />
-            ))}
-            {!loading && currentList.length === 0 && (
-              <div className="card" style={{ padding: '40px', textAlign: 'center', color: 'var(--text-muted)' }}>
-                <div style={{ fontSize: '48px', marginBottom: '16px' }}>📸</div>
-                <div style={{ fontSize: '18px', fontWeight: 600, marginBottom: '8px' }}>No posts yet</div>
+        {/* Feed */}
+        {tab === 'feed' && !loading && (
+          <>
+            <PostComposer user={user} onPostCreated={resetFeed} />
+            <StoriesCarousel stories={stories.slice(0, 20)} onCreateStory={() => setShowStoryForm(true)} />
+            {currentPosts.map((p) => <PostCard key={p.id} post={p} currentUserId={user?.id} onChanged={resetFeed} />)}
+            <div ref={sentinelRef} style={{ height: 1 }} />
+            {loadingMore && <div className="muted" style={{ textAlign: 'center', padding: 16 }}>Loading more…</div>}
+            {endOfFeed && posts.length > 0 && <div className="muted" style={{ textAlign: 'center', padding: 16 }}>You're all caught up</div>}
+            {!loadingMore && posts.length === 0 && (
+              <div className="card" style={{ padding: 40, textAlign: 'center', color: 'var(--text-muted)' }}>
+                <div style={{ fontSize: 40, marginBottom: 12 }}>📸</div>
+                <div style={{ fontWeight: 600, marginBottom: 6 }}>No posts yet</div>
                 <div>Be the first to share something!</div>
               </div>
             )}
-          </div>
+          </>
         )}
 
-        {/* Saved Tab */}
-        {tab === 'saved' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-            {currentList.map((p) => (
-              <PostCard
-                key={p.id}
-                post={p}
-                currentUserId={user?.id}
-                onLike={likePost}
-                onComment={commentPost}
-                onShare={sharePost}
-                onSave={savePost}
-                onDelete={deletePost}
-              />
-            ))}
-            {!loading && currentList.length === 0 && (
-              <div className="card" style={{ padding: '40px', textAlign: 'center', color: 'var(--text-muted)' }}>
-                <div style={{ fontSize: '48px', marginBottom: '16px' }}>🔖</div>
-                <div style={{ fontSize: '18px', fontWeight: 600, marginBottom: '8px' }}>No saved posts</div>
-                <div>Save posts to see them here</div>
+        {/* Following */}
+        {tab === 'following' && !loading && (
+          <>
+            {following.length === 0 && <div className="card muted" style={{ padding: 32, textAlign: 'center' }}>You aren't following anyone yet</div>}
+            {followingPosts.map((p) => <PostCard key={p.id} post={p} currentUserId={user?.id} onChanged={() => setTab('following')} />)}
+            {following.length > 0 && followingPosts.length === 0 && <div className="card muted" style={{ padding: 32, textAlign: 'center' }}>No posts from people you follow</div>}
+          </>
+        )}
+
+        {/* Trending / Explore */}
+        {tab === 'trending' && !loading && (
+          <>
+            {!activeTag ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {trending.map((t) => (
+                  <button key={t.tag} className="card" style={{ padding: 16, textAlign: 'left', border: 'none', cursor: 'pointer', width: '100%' }} onClick={() => setActiveTag(t.tag)}>
+                    <div style={{ fontWeight: 600, color: 'var(--brand)' }}>#{t.tag}</div>
+                    <div className="muted" style={{ fontSize: 13 }}>{t.count} posts</div>
+                  </button>
+                ))}
+                {trending.length === 0 && <div className="card muted" style={{ padding: 40, textAlign: 'center' }}>No trending topics yet</div>}
               </div>
+            ) : (
+              <>
+                <button className="btn ghost" onClick={() => setActiveTag(null)} style={{ marginBottom: 12 }}>← All trending</button>
+                {(tagPosts ?? []).map((p) => <PostCard key={p.id} post={p} currentUserId={user?.id} />)}
+                {tagPosts && tagPosts.length === 0 && <div className="card muted" style={{ padding: 32, textAlign: 'center' }}>No posts for #{activeTag}</div>}
+              </>
             )}
+          </>
+        )}
+
+        {/* Stories */}
+        {tab === 'stories' && !loading && (
+          <StoriesView stories={stories} onViewed={(id) => viewStory(id).catch(() => {})} />
+        )}
+
+        {/* Saved */}
+        {tab === 'saved' && !loading && (
+          <>
+            {savedPosts.map((p) => <PostCard key={p.id} post={p} currentUserId={user?.id} />)}
+            {savedPosts.length === 0 && <div className="card muted" style={{ padding: 40, textAlign: 'center' }}>No saved posts</div>}
+          </>
+        )}
+
+        {/* Creator Studio */}
+        {tab === 'studio' && !loading && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
+            <section>
+              <h3 style={{ marginBottom: 12 }}>My Posts</h3>
+              {myPosts.map((p) => <PostCard key={p.id} post={p} currentUserId={user?.id} />)}
+              {myPosts.length === 0 && <div className="card muted" style={{ padding: 24, textAlign: 'center' }}>No posts yet</div>}
+            </section>
+            <section>
+              <h3 style={{ marginBottom: 12 }}>My Stories</h3>
+              <StoriesView stories={stories.filter((s) => s.userId === user?.id)} />
+            </section>
+            <section className="card" style={{ padding: 20 }}>
+              <h3 style={{ marginBottom: 8 }}>Analytics</h3>
+              <div className="muted">View and engagement analytics are not yet available — pending backend support.</div>
+            </section>
           </div>
         )}
       </div>
 
-      {/* Right Sidebar */}
+      {/* Right rail */}
       <div className="moments-right desktop-only">
-        <div className="card">
-          <TrendingTopics />
+        <div className="card" style={{ padding: 16 }}>
+          <div style={{ fontWeight: 600, marginBottom: 10 }}>Trending</div>
+          {trending.slice(0, 8).map((t) => (
+            <button key={t.tag} onClick={() => { setTab('trending'); setActiveTag(t.tag); }} className="btn ghost" style={{ display: 'block', width: '100%', textAlign: 'left', fontSize: 13 }}>
+              #{t.tag} <span className="muted">· {t.count}</span>
+            </button>
+          ))}
+          {trending.length === 0 && <div className="muted" style={{ fontSize: 13 }}>Nothing trending</div>}
         </div>
       </div>
 
-      {/* Create Modals */}
-      {showPostForm && (
-        <div className="modal-backdrop" onClick={() => setShowPostForm(false)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <h3>Create Post</h3>
-              <button className="btn ghost" onClick={() => setShowPostForm(false)}>×</button>
-            </div>
-            <form onSubmit={submitPost}>
-              <div className="form-group">
-                <textarea
-                  className="input"
-                  rows={4}
-                  placeholder="What's on your mind?"
-                  value={content}
-                  onChange={(e) => setContent(e.target.value)}
-                  required
-                />
-              </div>
-              <div className="form-group">
-                <select className="input" value={visibility} onChange={(e) => setVisibility(e.target.value)}>
-                  <option value="PUBLIC">Public</option>
-                  <option value="FRIENDS">Friends</option>
-                  <option value="PRIVATE">Only me</option>
-                </select>
-              </div>
-              <div className="form-group">
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={(e) => setPhoto(e.target.files?.[0] || null)}
-                  className="input"
-                />
-              </div>
-              <button className="btn" type="submit" disabled={busy}>{busy ? 'Posting…' : 'Post'}</button>
-            </form>
-          </div>
-        </div>
-      )}
-
+      {/* Story modal */}
       {showStoryForm && (
         <div className="modal-backdrop" onClick={() => setShowStoryForm(false)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <h3>Create Story</h3>
-              <button className="btn ghost" onClick={() => setShowStoryForm(false)}>×</button>
-            </div>
+            <div className="modal-header"><h3>Create Story</h3><button className="btn ghost" onClick={() => setShowStoryForm(false)}>×</button></div>
             <form onSubmit={submitStory}>
               <div className="form-group">
-                <input
-                  type="text"
-                  className="input"
-                  placeholder="Add a caption (optional)"
-                  value={storyCaption}
-                  onChange={(e) => setStoryCaption(e.target.value)}
-                />
+                <input type="file" accept="image/*,video/*" className="input" onChange={(e) => {
+                  const f = e.target.files?.[0] ?? null;
+                  setStoryFile(f);
+                  if (f) { const r = new FileReader(); r.onloadend = () => setStoryPreview(r.result as string); r.readAsDataURL(f); }
+                }} />
               </div>
+              {storyPreview && <img src={storyPreview} alt="" style={{ width: '100%', maxHeight: 240, objectFit: 'cover', borderRadius: 8, marginBottom: 12 }} />}
               <div className="form-group">
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={(e) => setStoryPhoto(e.target.files?.[0] || null)}
-                  className="input"
-                />
+                <input className="input" placeholder="Caption (optional)" value={storyCaption} onChange={(e) => setStoryCaption(e.target.value)} />
               </div>
-              <div className="form-group">
-                <label className="muted" style={{ fontSize: '13px' }}>Expires in (hours)</label>
-                <input
-                  type="number"
-                  className="input"
-                  min={1}
-                  max={168}
-                  value={storyHours}
-                  onChange={(e) => setStoryHours(Number(e.target.value))}
-                />
-              </div>
-              <button className="btn" type="submit" disabled={busy}>{busy ? 'Posting…' : 'Post story'}</button>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {showVideoForm && (
-        <div className="modal-backdrop" onClick={() => setShowVideoForm(false)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <h3>Upload Video</h3>
-              <button className="btn ghost" onClick={() => setShowVideoForm(false)}>×</button>
-            </div>
-            <form onSubmit={submitVideo}>
-              <div className="form-group">
-                <input
-                  type="text"
-                  className="input"
-                  placeholder="Video title"
-                  value={videoTitle}
-                  onChange={(e) => setVideoTitle(e.target.value)}
-                  required
-                />
-              </div>
-              <div className="form-group">
-                <textarea
-                  className="input"
-                  rows={3}
-                  placeholder="Description (optional)"
-                  value={videoDesc}
-                  onChange={(e) => setVideoDesc(e.target.value)}
-                />
-              </div>
-              <div className="form-group">
-                <input
-                  type="file"
-                  accept="video/*"
-                  onChange={(e) => setVideoFile(e.target.files?.[0] || null)}
-                  className="input"
-                />
-              </div>
-              <button className="btn" type="submit" disabled={busy}>{busy ? 'Uploading…' : 'Upload'}</button>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {showLiveForm && (
-        <div className="modal-backdrop" onClick={() => setShowLiveForm(false)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <h3>Go Live</h3>
-              <button className="btn ghost" onClick={() => setShowLiveForm(false)}>×</button>
-            </div>
-            <form onSubmit={submitLive}>
-              <div className="form-group">
-                <input
-                  type="text"
-                  className="input"
-                  placeholder="Stream title"
-                  value={liveTitle}
-                  onChange={(e) => setLiveTitle(e.target.value)}
-                  required
-                />
-              </div>
-              <div className="form-group">
-                <textarea
-                  className="input"
-                  rows={3}
-                  placeholder="Description (optional)"
-                  value={liveDesc}
-                  onChange={(e) => setLiveDesc(e.target.value)}
-                />
-              </div>
-              <button className="btn" type="submit" disabled={busy}>{busy ? 'Creating…' : 'Start stream'}</button>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {showPodcastForm && (
-        <div className="modal-backdrop" onClick={() => setShowPodcastForm(false)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <h3>Create Podcast</h3>
-              <button className="btn ghost" onClick={() => setShowPodcastForm(false)}>×</button>
-            </div>
-            <form onSubmit={submitPodcast}>
-              <div className="form-group">
-                <input
-                  type="text"
-                  className="input"
-                  placeholder="Podcast title"
-                  value={podcastTitle}
-                  onChange={(e) => setPodcastTitle(e.target.value)}
-                  required
-                />
-              </div>
-              <div className="form-group">
-                <textarea
-                  className="input"
-                  rows={3}
-                  placeholder="Description (optional)"
-                  value={podcastDesc}
-                  onChange={(e) => setPodcastDesc(e.target.value)}
-                />
-              </div>
-              <button className="btn" type="submit" disabled={busy}>{busy ? 'Creating…' : 'Create'}</button>
+              <button className="btn" type="submit" disabled={busy}>{busy ? 'Posting…' : 'Share story'}</button>
             </form>
           </div>
         </div>
       )}
     </div>
+  );
+}
+
+function StoriesView({ stories, onViewed }: { stories: Story[]; onViewed?: (id: number) => void }) {
+  const [urls, setUrls] = useState<Record<number, string | null>>({});
+  useEffect(() => {
+    let live = true;
+    stories.forEach((s) => {
+      if (s.mediaId) {
+        signMedia(s.mediaId).then((u) => { if (live) setUrls((m) => ({ ...m, [s.id]: u })); }).catch(() => {});
+      } else {
+        setUrls((m) => ({ ...m, [s.id]: null }));
+      }
+    });
+    return () => { live = false; };
+  }, [stories]);
+
+  if (stories.length === 0) {
+    return <div className="card muted" style={{ padding: 40, textAlign: 'center' }}>No stories</div>;
+  }
+  return (
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(180px,1fr))', gap: 12 }}>
+      {stories.map((s) => (
+        <div key={s.id} className="card" style={{ overflow: 'hidden' }} onClick={() => onViewed?.(s.id)}>
+          {s.mediaId && urls[s.id] ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={urls[s.id]!} alt="" style={{ width: '100%', aspectRatio: '9/16', objectFit: 'cover', display: 'block' }} />
+          ) : (
+            <div style={{ width: '100%', aspectRatio: '9/16', background: 'var(--bg-secondary)', display: 'flex', alignItems: 'center', justifyContent: 'center' }} className="muted">
+              {s.caption || 'Story'}
+            </div>
+          )}
+          <div style={{ padding: 10 }}>
+            <div style={{ fontSize: 13, fontWeight: 600 }}>{s.displayName || s.username || 'User'}</div>
+            {s.caption && <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>{s.caption}</div>}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export default function MomentsPage() {
+  return (
+    <Suspense fallback={<div className="muted" style={{ padding: 24 }}>Loading…</div>}>
+      <MomentsInner />
+    </Suspense>
   );
 }

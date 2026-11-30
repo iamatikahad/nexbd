@@ -32,6 +32,12 @@ export class SocialController {
     return this.social.createPost(me, dto);
   }
 
+  // must precede posts/:id — 'saved' would otherwise parse as an int id
+  @Get('posts/saved')
+  saved(@CurrentUser() me: AuthUser, @Query('limit') limit?: string) {
+    return this.social.savedPosts(me, limit ? parseInt(limit, 10) : 20);
+  }
+
   @Get('posts/:id')
   getPost(@CurrentUser() me: AuthUser, @Param('id', ParseIntPipe) id: number) {
     return this.social.getPost(id, me.id);
@@ -97,11 +103,6 @@ export class SocialController {
   @Delete('posts/:id/permanent')
   permanentDelete(@CurrentUser() me: AuthUser, @Param('id', ParseIntPipe) id: number) {
     return this.social.permanentDeletePost(me, id);
-  }
-
-  @Get('posts/saved')
-  saved(@CurrentUser() me: AuthUser, @Query('limit') limit?: string) {
-    return this.social.savedPosts(me, limit ? parseInt(limit, 10) : 20);
   }
 
   // comments

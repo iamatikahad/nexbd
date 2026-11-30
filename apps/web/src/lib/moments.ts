@@ -23,14 +23,21 @@ export interface RawPost {
 export interface RawComment {
   id: number;
   post_id: number;
-  author_id: number;
+  user_id: number;
   parent_id?: number | null;
-  text?: string;
   text_content?: string;
   created_at: string;
-  author_username?: string;
-  author_name?: string;
-  author_avatar?: string | null;
+  username?: string;
+  display_name?: string;
+  avatar_url?: string | null;
+}
+
+export interface FollowedUser {
+  id: number;
+  username?: string;
+  display_name?: string;
+  avatar_url?: string | null;
+  created_at?: string;
 }
 
 export interface RawStory {
@@ -118,12 +125,34 @@ export function mapStory(r: RawStory): Story {
 export async function fetchFeed(cursor?: number, limit = 20): Promise<Post[]> {
   const q = new URLSearchParams({ limit: String(limit) });
   if (cursor) q.set('cursor', String(cursor));
-  const rows = await apiFetch<RawPost[]>(`/social/posts/feed?${q}`);
+  const rows = await apiFetch<RawPost[]>(`/posts/feed?${q}`);
   return (rows ?? []).map(mapPost);
 }
 
 export async function fetchUserPosts(userId: number, limit = 20): Promise<Post[]> {
-  const rows = await apiFetch<RawPost[]>(`/social/users/${userId}/posts?limit=${limit}`);
+  const rows = await apiFetch<RawPost[]>(`/users/${userId}/posts?limit=${limit}`);
+  return (rows ?? []).map(mapPost);
+}
+
+export async function fetchSavedPosts(limit = 20): Promise<Post[]> {
+  const rows = await apiFetch<RawPost[]>(`/posts/saved?limit=${limit}`);
+  return (rows ?? []).map(mapPost);
+}
+
+export async function fetchFollowing(): Promise<FollowedUser[]> {
+  return apiFetch<FollowedUser[]>('/me/following') ?? [];
+}
+
+export async function followUser(userId: number) {
+  return apiFetch(`/users/${userId}/follow`, { method: 'POST' });
+}
+
+export interface TrendingTag { tag: string; usage_count?: number; count?: number }
+export async function fetchTrendingTags(): Promise<TrendingTag[]> {
+  return apiFetch<TrendingTag[]>('/hashtags/trending') ?? [];
+}
+export async function fetchPostsByTag(tag: string, limit = 20): Promise<Post[]> {
+  const rows = await apiFetch<RawPost[]>(`/hashtags/${encodeURIComponent(tag)}/posts?limit=${limit}`);
   return (rows ?? []).map(mapPost);
 }
 
@@ -145,53 +174,53 @@ export async function uploadMedia(file: File, purpose = 'POST'): Promise<Uploade
 // ---- Posts ----
 export async function createPost(text: string, mediaIds: number[], visibility: string): Promise<unknown> {
   const postType = mediaIds.length > 1 ? 'MIXED' : mediaIds.length === 1 ? 'PHOTO' : 'TEXT';
-  return apiFetch('/social/posts', {
+  return apiFetch('/posts', {
     method: 'POST',
     body: JSON.stringify({ text: text || undefined, mediaIds, postType, visibility }),
   });
 }
 
 export async function deletePost(id: number) {
-  return apiFetch(`/social/posts/${id}`, { method: 'DELETE' });
+  return apiFetch(`/posts/${id}`, { method: 'DELETE' });
 }
 
 export async function toggleLike(id: number) {
-  return apiFetch(`/social/posts/${id}/like`, { method: 'POST' });
+  return apiFetch(`/posts/${id}/like`, { method: 'POST' });
 }
 export async function sharePost(id: number) {
-  return apiFetch(`/social/posts/${id}/share`, { method: 'POST' });
+  return apiFetch(`/posts/${id}/share`, { method: 'POST' });
 }
 export async function toggleSave(id: number) {
-  return apiFetch(`/social/posts/${id}/save`, { method: 'POST' });
+  return apiFetch(`/posts/${id}/save`, { method: 'POST' });
 }
 
 // ---- Comments: DTO { text, parentId? } ----
 export async function fetchComments(postId: number): Promise<RawComment[]> {
-  return apiFetch<RawComment[]>(`/social/posts/${postId}/comments`) ?? [];
+  return apiFetch<RawComment[]>(`/posts/${postId}/comments`) ?? [];
 }
 export async function createComment(postId: number, text: string, parentId?: number) {
-  return apiFetch(`/social/posts/${postId}/comments`, {
+  return apiFetch(`/posts/${postId}/comments`, {
     method: 'POST',
     body: JSON.stringify({ text, parentId }),
   });
 }
 export async function deleteComment(id: number) {
-  return apiFetch(`/social/comments/${id}`, { method: 'DELETE' });
+  return apiFetch(`/comments/${id}`, { method: 'DELETE' });
 }
 
 // ---- Stories: JSON DTO { mediaId, caption, visibility } ----
 export async function fetchStories(): Promise<Story[]> {
-  const rows = await apiFetch<RawStory[]>('/social/stories');
+  const rows = await apiFetch<RawStory[]>('/stories');
   return (rows ?? []).map(mapStory);
 }
 export async function createStory(mediaId: number | null, caption: string, visibility = 'EVERYONE') {
-  return apiFetch('/social/stories', {
+  return apiFetch('/stories', {
     method: 'POST',
     body: JSON.stringify({ mediaId: mediaId ?? undefined, caption: caption || undefined, visibility }),
   });
 }
 export async function viewStory(id: number) {
-  return apiFetch(`/social/stories/${id}/view`, { method: 'POST' });
+  return apiFetch(`/stories/${id}/view`, { method: 'POST' });
 }
 
 // ---- Media signed/content URL for rendering ----

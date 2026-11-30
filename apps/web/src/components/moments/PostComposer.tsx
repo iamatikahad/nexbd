@@ -1,315 +1,103 @@
 'use client';
 
-import { useState } from 'react';
-import { apiFetch } from '@/lib/api';
-import { PremiumIcon } from '@/components/premium-icons';
+import { useRef, useState } from 'react';
+import { createPost, uploadMedia } from '@/lib/moments';
 
-interface PostComposerProps {
-  user: any;
+interface Props {
+  user: { displayName?: string; avatarUrl?: string } | null;
   onPostCreated: () => void;
 }
 
-export default function PostComposer({ user, onPostCreated }: PostComposerProps) {
-  const [content, setContent] = useState('');
-  const [visibility, setVisibility] = useState('PUBLIC');
-  const [mediaFile, setMediaFile] = useState<File | null>(null);
-  const [mediaPreview, setMediaPreview] = useState<string | null>(null);
+export default function PostComposer({ user, onPostCreated }: Props) {
+  const [text, setText] = useState('');
+  const [visibility, setVisibility] = useState<'PUBLIC' | 'FRIENDS' | 'PRIVATE'>('PUBLIC');
+  const [files, setFiles] = useState<File[]>([]);
+  const [previews, setPreviews] = useState<string[]>([]);
   const [posting, setPosting] = useState(false);
-  const [showEmojiPicker, setShowEmojiPicker] = useState(false);
-  const [showFeelingPicker, setShowFeelingPicker] = useState(false);
+  const [error, setError] = useState('');
+  const fileRef = useRef<HTMLInputElement>(null);
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      setMediaFile(file);
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        setMediaPreview(reader.result as string);
-      };
-      reader.readAsDataURL(file);
-    }
+  const onPick = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const picked = Array.from(e.target.files ?? []).slice(0, 10 - files.length);
+    setFiles((f) => [...f, ...picked]);
+    picked.forEach((f) => {
+      const r = new FileReader();
+      r.onloadend = () => setPreviews((p) => [...p, r.result as string]);
+      r.readAsDataURL(f);
+    });
+    e.target.value = '';
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!content.trim() && !mediaFile) return;
+  const removeAt = (i: number) => {
+    setFiles((f) => f.filter((_, x) => x !== i));
+    setPreviews((p) => p.filter((_, x) => x !== i));
+  };
 
+  const submit = async () => {
+    if (!text.trim() && files.length === 0) return;
     setPosting(true);
+    setError('');
     try {
-      const formData = new FormData();
-      formData.append('content', content);
-      formData.append('visibility', visibility);
-      if (mediaFile) {
-        formData.append('media', mediaFile);
+      const mediaIds: number[] = [];
+      for (const f of files) {
+        const up = await uploadMedia(f, 'POST');
+        mediaIds.push(up.id);
       }
-
-      await apiFetch('/social/posts', { method: 'POST', body: formData });
-      setContent('');
-      setMediaFile(null);
-      setMediaPreview(null);
+      await createPost(text.trim(), mediaIds, visibility);
+      setText('');
+      setFiles([]);
+      setPreviews([]);
       onPostCreated();
     } catch (err: any) {
-      alert(err.message || 'Failed to create post');
+      setError(err?.message || 'Failed to create post');
     } finally {
       setPosting(false);
     }
   };
 
-  const insertEmoji = (emoji: string) => {
-    setContent((prev) => prev + emoji);
-    setShowEmojiPicker(false);
-  };
-
-  const commonEmojis = ['😀', '😂', '😍', '🤔', '👍', '❤️', '🎉', '🔥', '✨', '💯'];
-
-  const feelings = [
-    { emoji: '😊', label: 'Happy' },
-    { emoji: '😢', label: 'Sad' },
-    { emoji: '😡', label: 'Angry' },
-    { emoji: '😴', label: 'Tired' },
-    { emoji: '🤒', label: 'Sick' },
-    { emoji: '🥳', label: 'Excited' },
-  ];
-
   return (
-    <div className="card" style={{ marginBottom: '24px', padding: '20px' }}>
-      <form onSubmit={handleSubmit}>
-        <div style={{ display: 'flex', gap: '12px', marginBottom: '16px' }}>
-          <div
-            style={{
-              width: '48px',
-              height: '48px',
-              borderRadius: '50%',
-              background: user?.avatarUrl ? `url(${user.avatarUrl})` : 'var(--brand)',
-              backgroundSize: 'cover',
-              backgroundPosition: 'center',
-              flexShrink: 0,
-            }}
-          />
-          <div style={{ flex: 1 }}>
-            <textarea
-              value={content}
-              onChange={(e) => setContent(e.target.value)}
-              placeholder="What's on your mind?"
-              rows={3}
-              style={{
-                width: '100%',
-                border: 'none',
-                resize: 'none',
-                fontSize: '16px',
-                fontFamily: 'inherit',
-                outline: 'none',
-                background: 'transparent',
-              }}
-            />
-          </div>
-        </div>
+    <div className="card" style={{ padding: 16, marginBottom: 16 }}>
+      <div style={{ display: 'flex', gap: 10, marginBottom: 10 }}>
+        <div style={{
+          width: 40, height: 40, borderRadius: '50%', flexShrink: 0,
+          background: user?.avatarUrl ? `url(${user.avatarUrl}) center/cover` : 'var(--brand)',
+        }} />
+        <textarea
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          placeholder="What's on your mind?"
+          rows={2}
+          style={{ flex: 1, border: 'none', resize: 'none', fontFamily: 'inherit', fontSize: 15, background: 'transparent', color: 'var(--text)' }}
+        />
+      </div>
 
-        {/* Media Preview */}
-        {mediaPreview && (
-          <div style={{ marginBottom: '16px', position: 'relative' }}>
-            <img
-              src={mediaPreview}
-              alt="Preview"
-              style={{
-                width: '100%',
-                maxHeight: '300px',
-                objectFit: 'cover',
-                borderRadius: '12px',
-              }}
-            />
-            <button
-              type="button"
-              onClick={() => {
-                setMediaFile(null);
-                setMediaPreview(null);
-              }}
-              style={{
-                position: 'absolute',
-                top: '8px',
-                right: '8px',
-                width: '28px',
-                height: '28px',
-                borderRadius: '50%',
-                background: 'rgba(0,0,0,0.6)',
-                border: 'none',
-                color: '#fff',
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="M18 6L6 18M6 6l12 12" />
-              </svg>
-            </button>
-          </div>
-        )}
-
-        {/* Action Buttons */}
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingTop: '16px', borderTop: '1px solid var(--border)' }}>
-          <div style={{ display: 'flex', gap: '8px', position: 'relative' }}>
-            {/* Photo Upload */}
-            <label className="btn sm ghost" style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <PremiumIcon name="image" size={18} />
-              Photo
-              <input
-                type="file"
-                accept="image/*"
-                onChange={handleFileChange}
-                style={{ display: 'none' }}
-              />
-            </label>
-
-            {/* Emoji Picker */}
-            <div style={{ position: 'relative' }}>
-              <button
-                type="button"
-                className="btn sm ghost"
-                onClick={() => setShowEmojiPicker(!showEmojiPicker)}
-                style={{ display: 'flex', alignItems: 'center', gap: '6px' }}
-              >
-                <PremiumIcon name="smile" size={18} />
-                Emoji
-              </button>
-              {showEmojiPicker && (
-                <div
-                  style={{
-                    position: 'absolute',
-                    bottom: '100%',
-                    left: 0,
-                    marginBottom: '8px',
-                    background: 'var(--bg-card)',
-                    border: '1px solid var(--border)',
-                    borderRadius: '12px',
-                    padding: '12px',
-                    boxShadow: '0 4px 20px rgba(0,0,0,0.15)',
-                    zIndex: 100,
-                    display: 'grid',
-                    gridTemplateColumns: 'repeat(5, 1fr)',
-                    gap: '4px',
-                  }}
-                >
-                  {commonEmojis.map((emoji) => (
-                    <button
-                      key={emoji}
-                      type="button"
-                      onClick={() => insertEmoji(emoji)}
-                      style={{
-                        width: '36px',
-                        height: '36px',
-                        border: 'none',
-                        background: 'transparent',
-                        fontSize: '20px',
-                        cursor: 'pointer',
-                        borderRadius: '8px',
-                        transition: 'background 0.2s ease',
-                      }}
-                      onMouseEnter={(e) => e.currentTarget.style.background = 'var(--bg-secondary)'}
-                      onMouseLeave={(e) => e.currentTarget.style.background = 'transparent'}
-                    >
-                      {emoji}
-                    </button>
-                  ))}
-                </div>
-              )}
+      {previews.length > 0 && (
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}>
+          {previews.map((src, i) => (
+            <div key={i} style={{ position: 'relative' }}>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={src} alt="" style={{ width: 72, height: 72, objectFit: 'cover', borderRadius: 8 }} />
+              <button onClick={() => removeAt(i)} style={{ position: 'absolute', top: -6, right: -6, borderRadius: '50%', border: 'none', background: 'var(--error, #DC2626)', color: '#fff', width: 20, height: 20, cursor: 'pointer', fontSize: 12 }}>×</button>
             </div>
-
-            {/* Feeling Picker */}
-            <div style={{ position: 'relative' }}>
-              <button
-                type="button"
-                className="btn sm ghost"
-                onClick={() => setShowFeelingPicker(!showFeelingPicker)}
-                style={{ display: 'flex', alignItems: 'center', gap: '6px' }}
-              >
-                <PremiumIcon name="heart" size={18} />
-                Feeling
-              </button>
-              {showFeelingPicker && (
-                <div
-                  style={{
-                    position: 'absolute',
-                    bottom: '100%',
-                    left: 0,
-                    marginBottom: '8px',
-                    background: 'var(--bg-card)',
-                    border: '1px solid var(--border)',
-                    borderRadius: '12px',
-                    padding: '12px',
-                    boxShadow: '0 4px 20px rgba(0,0,0,0.15)',
-                    zIndex: 100,
-                  }}
-                >
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px' }}>
-                    {feelings.map((feeling) => (
-                      <button
-                        key={feeling.label}
-                        type="button"
-                        onClick={() => {
-                          setContent((prev) => `${prev} is feeling ${feeling.label.toLowerCase()} ${feeling.emoji}`);
-                          setShowFeelingPicker(false);
-                        }}
-                        style={{
-                          display: 'flex',
-                          flexDirection: 'column',
-                          alignItems: 'center',
-                          gap: '4px',
-                          padding: '8px',
-                          border: 'none',
-                          background: 'transparent',
-                          cursor: 'pointer',
-                          borderRadius: '8px',
-                          transition: 'background 0.2s ease',
-                        }}
-                        onMouseEnter={(e) => e.currentTarget.style.background = 'var(--bg-secondary)'}
-                        onMouseLeave={(e) => e.currentTarget.style.background = 'transparent'}
-                      >
-                        <span style={{ fontSize: '24px' }}>{feeling.emoji}</span>
-                        <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{feeling.label}</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Check In */}
-            <button
-              type="button"
-              className="btn sm ghost"
-              onClick={() => setContent((prev) => `${prev} is at `)}
-              style={{ display: 'flex', alignItems: 'center', gap: '6px' }}
-            >
-              <PremiumIcon name="location" size={18} />
-              Check In
-            </button>
-          </div>
-
-          {/* Submit Button */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <select
-              value={visibility}
-              onChange={(e) => setVisibility(e.target.value)}
-              className="input"
-              style={{ width: 'auto', padding: '6px 12px', fontSize: '14px' }}
-            >
-              <option value="PUBLIC">Public</option>
-              <option value="FRIENDS">Friends</option>
-              <option value="PRIVATE">Only me</option>
-            </select>
-            <button
-              type="submit"
-              className="btn"
-              disabled={posting || (!content.trim() && !mediaFile)}
-              style={{ minWidth: '100px' }}
-            >
-              {posting ? 'Posting...' : 'Post'}
-            </button>
-          </div>
+          ))}
         </div>
-      </form>
+      )}
+
+      {error && <div className="alert error" style={{ marginBottom: 8 }}>{error}</div>}
+
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, borderTop: '1px solid var(--border)', paddingTop: 10 }}>
+        <input ref={fileRef} type="file" accept="image/*,video/*" multiple hidden onChange={onPick} />
+        <button className="btn ghost" onClick={() => fileRef.current?.click()} type="button">Photo/Video</button>
+        <select className="input" style={{ width: 'auto', padding: '6px 8px', fontSize: 13 }} value={visibility} onChange={(e) => setVisibility(e.target.value as any)}>
+          <option value="PUBLIC">Public</option>
+          <option value="FRIENDS">Friends</option>
+          <option value="PRIVATE">Only me</option>
+        </select>
+        <div style={{ flex: 1 }} />
+        <button className="btn" onClick={submit} disabled={posting || (!text.trim() && files.length === 0)}>
+          {posting ? 'Posting…' : 'Post'}
+        </button>
+      </div>
     </div>
   );
 }

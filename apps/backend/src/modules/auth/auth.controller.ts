@@ -84,6 +84,23 @@ export class AuthController {
     return this.auth.resetPassword(body.phone, body.otp, body.newPassword);
   }
 
+  // ---------- Email OTP password reset ----------
+  @Public()
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post('forgot-password/email')
+  @HttpCode(200)
+  forgotPasswordEmail(@Body('email') email: string) {
+    return this.auth.forgotPasswordEmail(email);
+  }
+
+  @Public()
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post('reset-password/email')
+  @HttpCode(200)
+  resetPasswordEmail(@Body() body: { email: string; otp: string; newPassword: string }) {
+    return this.auth.resetPasswordEmail(body.email, body.otp, body.newPassword);
+  }
+
   // ---------- Two-factor auth ----------
   @Post('2fa/setup')
   twoFactorSetup(@CurrentUser() me: AuthUser) {

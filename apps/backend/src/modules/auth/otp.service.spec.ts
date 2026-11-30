@@ -27,27 +27,32 @@ function makeConfig(devMode = 'true', maxAttempts = 5, nodeEnv = 'development', 
   } as unknown as ConfigService;
 }
 
+
+function makeMail() {
+  return { sendOtp: jest.fn().mockResolvedValue(undefined) } as any;
+}
+
 describe('OtpService.verify', () => {
   it('returns false when no OTP record exists', async () => {
-    const svc = new OtpService(makeOracle([]), makeConfig());
+    const svc = new OtpService(makeOracle([]), makeConfig(), makeMail());
     await expect(svc.verify(phone, '123456')).resolves.toBe(false);
   });
 
   it('returns false for expired OTP', async () => {
     const oracle = makeOracle([{ id: 1, otp_hash: hash('123456'), attempts: 0, expires_at: new Date(Date.now() - 1000) }]);
-    const svc = new OtpService(oracle, makeConfig());
+    const svc = new OtpService(oracle, makeConfig(), makeMail());
     await expect(svc.verify(phone, '123456')).resolves.toBe(false);
   });
 
   it('returns false when max attempts reached', async () => {
     const oracle = makeOracle([{ id: 1, otp_hash: hash('123456'), attempts: 5, expires_at: new Date(Date.now() + 60000) }]);
-    const svc = new OtpService(oracle, makeConfig('true', 5));
+    const svc = new OtpService(oracle, makeConfig('true', 5), makeMail());
     await expect(svc.verify(phone, '123456')).resolves.toBe(false);
   });
 
   it('increments attempts and returns false on wrong OTP', async () => {
     const oracle = makeOracle([{ id: 7, otp_hash: hash('123456'), attempts: 0, expires_at: new Date(Date.now() + 60000) }]);
-    const svc = new OtpService(oracle, makeConfig());
+    const svc = new OtpService(oracle, makeConfig(), makeMail());
     await expect(svc.verify(phone, '999999')).resolves.toBe(false);
     expect(oracle.execute).toHaveBeenCalledWith(
       expect.stringContaining('attempts = attempts + 1'),
@@ -62,7 +67,7 @@ describe('OtpService.verify', () => {
 
   it('marks OTP used and returns true on correct OTP', async () => {
     const oracle = makeOracle([{ id: 9, otp_hash: hash('654321'), attempts: 0, expires_at: new Date(Date.now() + 60000) }]);
-    const svc = new OtpService(oracle, makeConfig());
+    const svc = new OtpService(oracle, makeConfig(), makeMail());
     await expect(svc.verify(phone, '654321')).resolves.toBe(true);
     expect(oracle.execute).toHaveBeenCalledWith(
       expect.stringContaining('used_at = SYSDATE'),
@@ -72,37 +77,38 @@ describe('OtpService.verify', () => {
 });
 
 describe('OtpService.generateAndSend', () => {
-  it('returns dev OTP in dev mode and stores hash (not plaintext)', async () => {
+  it('never returns the OTP and stores only the hash', async () => {
     const oracle = makeOracle();
-    const svc = new OtpService(oracle, makeConfig('true'));
+    const svc = new OtpService(oracle, makeConfig('true'), makeMail());
     const otp = await svc.generateAndSend(phone);
-    expect(otp).toMatch(/^\d{6}$/);
+    expect(otp).toBeUndefined();
     const insertCall = (oracle.execute as jest.Mock).mock.calls.find((c) => String(c[0]).includes('INSERT INTO otp_codes'));
     expect(insertCall).toBeTruthy();
-    expect(insertCall![1].otpHash).toBe(hash(otp!));
-    expect(insertCall![1].otpHash).not.toBe(otp);
+    expect(insertCall![1].otpHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(insertCall![1].channel).toBe('PHONE');
   });
 
   it('fails closed in non-dev mode when no SMS gateway is configured', async () => {
-    const svc = new OtpService(makeOracle(), makeConfig('false'));
+    const svc = new OtpService(makeOracle(), makeConfig('false'), makeMail());
     await expect(svc.generateAndSend(phone)).rejects.toThrow(/SMS gateway/);
   });
 
   it('delivers via SMS gateway and returns null when configured', async () => {
     const fetchMock = jest.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: true } as Response);
-    const svc = new OtpService(makeOracle(), makeConfig('false', 5, 'development', true));
-    await expect(svc.generateAndSend(phone)).resolves.toBeNull();
+    const svc = new OtpService(makeOracle(), makeConfig('false', 5, 'development', true), makeMail());
+    await expect(svc.generateAndSend(phone)).resolves.toBeUndefined();
     expect(fetchMock).toHaveBeenCalledWith('https://sms.example.com/send', expect.objectContaining({ method: 'POST' }));
     fetchMock.mockRestore();
   });
 
-  it('refuses to generate OTP when dev mode is enabled in production', async () => {
-    const svc = new OtpService(makeOracle(), makeConfig('true', 5, 'production'));
-    await expect(svc.generateAndSend(phone)).rejects.toThrow(/OTP_DEV_MODE/);
+  it('does not expose OTP even when dev mode is enabled in production config', async () => {
+    const svc = new OtpService(makeOracle(), makeConfig('true', 5, 'production'), makeMail());
+    // dev mode no longer relaxes delivery requirements — still fails closed
+    await expect(svc.generateAndSend(phone)).rejects.toThrow(/SMS gateway/);
   });
 
   it('fails closed in production when no SMS gateway is configured', async () => {
-    const svc = new OtpService(makeOracle(), makeConfig('false', 5, 'production', false));
+    const svc = new OtpService(makeOracle(), makeConfig('false', 5, 'production', false), makeMail());
     await expect(svc.generateAndSend(phone)).rejects.toThrow(/SMS gateway/);
   });
 });

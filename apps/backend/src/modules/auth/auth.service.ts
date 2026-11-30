@@ -77,8 +77,8 @@ export class AuthService {
       return (Array.isArray(newId) ? newId[0] : newId) as number;
     });
 
-    const devOtp = await this.otp.generateAndSend(phone, 'REGISTER');
-    return { userId, phone, username, devOtp };
+    await this.otp.generateAndSend(phone, 'REGISTER');
+    return { userId, phone, username };
   }
 
   async registerEmail(dto: RegisterEmailDto) {
@@ -258,8 +258,8 @@ export class AuthService {
       // Don't reveal whether the phone exists
       return { sent: true };
     }
-    const devOtp = await this.otp.generateAndSend(normalized, 'RESET_PASSWORD');
-    return { sent: true, devOtp };
+    await this.otp.generateAndSend(normalized, 'RESET_PASSWORD');
+    return { sent: true };
   }
 
   async resetPassword(phone: string, otpCode: string, newPassword: string) {
@@ -272,6 +272,45 @@ export class AuthService {
     const rows = await this.oracle.query<{ id: number }>(
       `SELECT id FROM users WHERE phone = :p AND deleted_at IS NULL`, { p: normalized });
     if (!rows[0]) throw new BadRequestException('No account for this phone');
+    const hash = await bcrypt.hash(newPassword, 10);
+    await this.oracle.transaction(async (conn) => {
+      await conn.execute(
+        `UPDATE users SET password_hash = :h, updated_at = SYSDATE WHERE id = :id`,
+        { h: hash, id: rows[0].id });
+      await conn.execute(
+        `UPDATE refresh_tokens SET revoked_at = SYSDATE WHERE user_id = :id AND revoked_at IS NULL`,
+        { id: rows[0].id });
+    });
+    return { reset: true };
+  }
+
+  // ---------- Email password reset ----------
+  private normalizeEmail(email: string): string {
+    return (email || '').trim().toLowerCase();
+  }
+
+  async forgotPasswordEmail(email: string) {
+    const normalized = this.normalizeEmail(email);
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(normalized)) {
+      return { sent: true }; // generic — don't reveal invalid vs nonexistent
+    }
+    const rows = await this.oracle.query<{ id: number }>(
+      `SELECT id FROM users WHERE LOWER(email) = :e AND deleted_at IS NULL`, { e: normalized });
+    if (!rows[0]) return { sent: true }; // account-enumeration protection
+    await this.otp.generateAndSend(normalized, 'RESET_PASSWORD', 'EMAIL');
+    return { sent: true };
+  }
+
+  async resetPasswordEmail(email: string, otpCode: string, newPassword: string) {
+    if (!/^[A-Za-z0-9!@#$%^&*()_+\-=]{8,72}$/.test(newPassword)) {
+      throw new BadRequestException('Password must be 8-72 characters');
+    }
+    const normalized = this.normalizeEmail(email);
+    const valid = await this.otp.verify(normalized, otpCode, 'RESET_PASSWORD', 'EMAIL');
+    if (!valid) throw new BadRequestException('Invalid or expired OTP');
+    const rows = await this.oracle.query<{ id: number }>(
+      `SELECT id FROM users WHERE LOWER(email) = :e AND deleted_at IS NULL`, { e: normalized });
+    if (!rows[0]) throw new BadRequestException('No account for this email');
     const hash = await bcrypt.hash(newPassword, 10);
     await this.oracle.transaction(async (conn) => {
       await conn.execute(

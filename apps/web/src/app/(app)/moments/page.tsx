@@ -1,7 +1,7 @@
 'use client';
 
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { apiFetch } from '@/lib/api';
 import { PageHeader } from '@/components/ui';
 import MomentsSidebar from '@/components/moments/MomentsSidebar';
@@ -10,9 +10,11 @@ import PostComposer from '@/components/moments/PostComposer';
 import PostCard from '@/components/moments/PostCard';
 import StoryViewer from '@/components/moments/StoryViewer';
 import PeopleRail from '@/components/moments/PeopleRail';
+import CreatorStudio from '@/components/moments/CreatorStudio';
+import StoriesView from '@/components/moments/StoriesView';
 import {
   fetchFeed, fetchFollowing, fetchUserPosts, fetchSavedPosts, fetchStories, fetchArchivedPosts, mapPost, type RawPost,
-  fetchTrendingTags, fetchPostsByTag, createStory, uploadMedia, viewStory, signMedia,
+  fetchTrendingTags, fetchPostsByTag, createStory, uploadMedia, viewStory,
   type Post, type Story, type FollowedUser,
 } from '@/lib/moments';
 
@@ -20,9 +22,25 @@ type Tab = 'feed' | 'following' | 'trending' | 'stories' | 'saved' | 'studio';
 const TABS: Tab[] = ['feed', 'following', 'trending', 'stories', 'saved', 'studio'];
 
 function MomentsInner() {
+  const router = useRouter();
   const searchParams = useSearchParams();
-  const initialTab = (searchParams.get('tab') as Tab) || 'feed';
-  const [tab, setTab] = useState<Tab>(TABS.includes(initialTab) ? initialTab : 'feed');
+  const urlTab = (searchParams.get('tab') as Tab) || 'feed';
+  const [tab, setTab] = useState<Tab>(TABS.includes(urlTab) ? urlTab : 'feed');
+
+  // keep ?tab= in sync both ways so sidebar + center tabs stay live
+  useEffect(() => {
+    const valid = TABS.includes(urlTab) ? urlTab : 'feed';
+    if (valid !== tab) setTab(valid);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [urlTab]);
+  useEffect(() => {
+    if (urlTab !== tab) {
+      const p = new URLSearchParams(searchParams.toString());
+      p.set('tab', tab);
+      router.replace(`/moments?${p.toString()}`, { scroll: false });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab]);
 
   const [user, setUser] = useState<any>(null);
   const [posts, setPosts] = useState<Post[]>([]);
@@ -251,21 +269,16 @@ function MomentsInner() {
       <div className="moments-center">
         <PageHeader title="Moments" sub="Community posts, stories and trending topics" />
 
-        {/* Create */}
-        <div style={{ marginBottom: 16 }}>
-          <button className="btn" style={{ width: '100%', padding: '12px 16px', fontWeight: 600 }} onClick={() => setShowCreate(true)}>
-            + Create
-          </button>
-        </div>
-
-        {/* Tabs */}
-        <div className="tabs" style={{ marginBottom: 20 }}>
-          {TABS.map((t) => (
-            <button key={t} className={`tab ${tab === t ? 'active' : ''}`} onClick={() => { setTab(t); setActiveTag(null); }}>
-              {t === 'trending' ? 'Explore' : t[0].toUpperCase() + t.slice(1)}
+        {/* Create — feed only */}
+        {tab === 'feed' && (
+          <div style={{ marginBottom: 16 }}>
+            <button className="btn" style={{ width: '100%', padding: '12px 16px', fontWeight: 600 }} onClick={() => setShowCreate(true)}>
+              + Create
             </button>
-          ))}
-        </div>
+          </div>
+        )}
+
+        {/* Tabs — hidden; sidebar navigation is the primary wayfinding */}
 
         {authError && (
           <div className="card" style={{ padding: 32, textAlign: 'center' }}>
@@ -356,26 +369,15 @@ function MomentsInner() {
 
         {/* Creator Studio */}
         {tab === 'studio' && !loading && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
-            <section>
-              <h3 style={{ marginBottom: 12 }}>My Posts</h3>
-              {myPosts.map((p) => <PostCard key={p.id} post={p} currentUserId={user?.id} postDomId={`post-${p.id}`} />)}
-              {myPosts.length === 0 && <div className="card muted" style={{ padding: 24, textAlign: 'center' }}>No posts yet</div>}
-            </section>
-            <section>
-              <h3 style={{ marginBottom: 12 }}>My Stories</h3>
-              <StoriesView stories={stories.filter((s) => s.userId === user?.id)} />
-            </section>
-            <section>
-              <h3 style={{ marginBottom: 12 }}>Archived Posts</h3>
-              {archivedPosts.map((p) => <PostCard key={p.id} post={p} currentUserId={user?.id} onChanged={() => setTab('studio')} postDomId={`post-${p.id}`} />)}
-              {archivedPosts.length === 0 && <div className="card muted" style={{ padding: 24, textAlign: 'center' }}>No archived posts</div>}
-            </section>
-            <section className="card" style={{ padding: 20 }}>
-              <h3 style={{ marginBottom: 8 }}>Analytics</h3>
-              <div className="muted">View and engagement analytics are not yet available — pending backend support.</div>
-            </section>
-          </div>
+          <CreatorStudio
+            myPosts={myPosts}
+            stories={stories}
+            archivedPosts={archivedPosts}
+            userId={user?.id}
+            onChanged={resetFeed}
+            onCreatePost={() => { setTab('feed'); window.setTimeout(() => document.querySelector<HTMLTextAreaElement>('.moments-center textarea')?.focus(), 80); }}
+            onCreateStory={() => setShowStoryForm(true)}
+          />
         )}
       </div>
 
@@ -500,44 +502,6 @@ function MomentsInner() {
   );
 }
 
-function StoriesView({ stories, onViewed }: { stories: Story[]; onViewed?: (id: number) => void }) {
-  const [urls, setUrls] = useState<Record<number, string | null>>({});
-  useEffect(() => {
-    let live = true;
-    stories.forEach((s) => {
-      if (s.mediaId) {
-        signMedia(s.mediaId).then((u) => { if (live) setUrls((m) => ({ ...m, [s.id]: u })); }).catch(() => {});
-      } else {
-        setUrls((m) => ({ ...m, [s.id]: null }));
-      }
-    });
-    return () => { live = false; };
-  }, [stories]);
-
-  if (stories.length === 0) {
-    return <div className="card muted" style={{ padding: 40, textAlign: 'center' }}>No stories</div>;
-  }
-  return (
-    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(180px,1fr))', gap: 12 }}>
-      {stories.map((s) => (
-        <div key={s.id} className="card" style={{ overflow: 'hidden' }} onClick={() => onViewed?.(s.id)}>
-          {s.mediaId && urls[s.id] ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={urls[s.id]!} alt="" style={{ width: '100%', aspectRatio: '9/16', objectFit: 'cover', display: 'block' }} />
-          ) : (
-            <div style={{ width: '100%', aspectRatio: '9/16', background: 'var(--bg-secondary)', display: 'flex', alignItems: 'center', justifyContent: 'center' }} className="muted">
-              {s.caption || 'Story'}
-            </div>
-          )}
-          <div style={{ padding: 10 }}>
-            <div style={{ fontSize: 13, fontWeight: 600 }}>{s.displayName || s.username || 'User'}</div>
-            {s.caption && <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>{s.caption}</div>}
-          </div>
-        </div>
-      ))}
-    </div>
-  );
-}
 
 export default function MomentsPage() {
   return (

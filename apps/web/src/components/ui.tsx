@@ -59,6 +59,38 @@ export function SignedImage({ media, alt = '', style, className }: {
   return <img src={src} alt={alt} style={style} className={className} loading="lazy" decoding="async" />;
 }
 
+export function SignedAudio({ media, style }: {
+  media: number | string | null | undefined;
+  style?: CSSProperties;
+}) {
+  const [src, setSrc] = useState<string | null>(null);
+  useEffect(() => {
+    const id = mediaIdFrom(media);
+    if (!id) { setSrc(null); return; }
+    let alive = true;
+    getSignedUrl(id).then((u) => { if (alive) setSrc(u); });
+    return () => { alive = false; };
+  }, [media]);
+  if (!src) return <div className="muted" style={{ fontSize: 12 }}>Loading audio…</div>;
+  return <audio controls src={src} style={style} />;
+}
+
+export function SignedVideo({ media, style }: {
+  media: number | string | null | undefined;
+  style?: CSSProperties;
+}) {
+  const [src, setSrc] = useState<string | null>(null);
+  useEffect(() => {
+    const id = mediaIdFrom(media);
+    if (!id) { setSrc(null); return; }
+    let alive = true;
+    getSignedUrl(id).then((u) => { if (alive) setSrc(u); });
+    return () => { alive = false; };
+  }, [media]);
+  if (!src) return <div className="muted" style={{ fontSize: 12 }}>Loading video…</div>;
+  return <video controls src={src} style={style} />;
+}
+
 export function Spinner({ label = 'Loading…' }: { label?: string }) {
   return (
     <div style={{ padding: '28px 0', display: 'flex', flexDirection: 'column', gap: 10, alignItems: 'center' }}>

@@ -31,7 +31,7 @@ test.describe('moments QA', () => {
   test('tabs switch: following, trending, stories, saved, studio', async ({ page }) => {
     for (const tab of ['following', 'trending', 'stories', 'saved', 'studio']) {
       await gotoMoments(page, tab);
-      await expect(page.locator('.tabs .tab.active')).toContainText(tab === 'trending' ? /explore/i : new RegExp(tab, 'i'), { timeout: 10000 });
+      await expect(page.locator('.tabs').first().locator('.tab.active')).toContainText(tab === 'trending' ? /explore/i : new RegExp(tab, 'i'), { timeout: 10000 });
       await expect(page.locator('body')).not.toContainText('Application error');
     }
   });

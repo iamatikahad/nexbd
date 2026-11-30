@@ -196,4 +196,24 @@ export class SocialController {
   mentions(@CurrentUser() me: AuthUser, @Query('limit') limit?: string) {
     return this.social.mentionsFeed(me, limit ? parseInt(limit, 10) : 30);
   }
+
+  // live streaming (self-hosted LiveKit)
+  @Post('live/start')
+  startLive(@CurrentUser() me: AuthUser, @Body('title') title: string) {
+    return this.social.startLive(me, title);
+  }
+
+  @Get('live/active')
+  activeLive() { return this.social.activeLive(); }
+
+  @Post('live/:id/end')
+  endLive(@CurrentUser() me: AuthUser, @Param('id', ParseIntPipe) id: number) {
+    return this.social.endLive(me, id);
+  }
+
+  @Get('live/token')
+  liveToken(@CurrentUser() me: AuthUser, @Query('room') room: string,
+            @Query('publish') publish?: string) {
+    return this.social.liveToken(me, room, publish === '1' || publish === 'true');
+  }
 }

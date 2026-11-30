@@ -8,7 +8,6 @@ const items = [
   { href: '/moments?tab=feed', label: 'For You', icon: 'moments', tab: 'feed' },
   { href: '/moments?tab=following', label: 'Following', icon: 'friends', tab: 'following' },
   { href: '/moments?tab=trending', label: 'Explore', icon: 'community', tab: 'trending' },
-  { href: '/moments?tab=stories', label: 'Stories', icon: 'notifications', tab: 'stories' },
   { href: '/moments?tab=saved', label: 'Saved', icon: 'vault', tab: 'saved' },
   { href: '/moments?tab=studio', label: 'Creator Studio', icon: 'studio', tab: 'studio' },
 ];

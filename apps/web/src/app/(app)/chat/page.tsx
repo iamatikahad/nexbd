@@ -4,7 +4,7 @@ import { Fragment, MouseEvent as ReactMouseEvent, useCallback, useEffect, useRef
 import { useSearchParams } from 'next/navigation';
 import { apiFetch, initAuthFromStorage } from '@/lib/api';
 import type { Socket } from 'socket.io-client';
-import { Badge, SignedImage, timeAgo } from '@/components/ui';
+import { Badge, SignedImage, SignedAudio, SignedVideo, timeAgo } from '@/components/ui';
 import { Icon } from '@/components/icons';
 
 interface Conversation {
@@ -2242,12 +2242,10 @@ export default function ChatPage() {
                             <SignedImage media={`/api/media/${m.media_id}/content`} alt="" style={{ maxWidth: 280, borderRadius: 8, display: 'block', marginBottom: 4 }} />
                           )}
                           {m.msg_type === 'VIDEO' && m.media_id && (
-                            <video controls style={{ maxWidth: 280, borderRadius: 8, display: 'block', marginBottom: 4 }}>
-                              <source src={`/api/media/${m.media_id}/content`} />
-                            </video>
+                            <SignedVideo media={m.media_id} style={{ maxWidth: 280, borderRadius: 8, display: 'block', marginBottom: 4 }} />
                           )}
                           {(m.msg_type === 'VOICE' || m.msg_type === 'AUDIO') && m.media_id && (
-                            <audio controls src={`/api/media/${m.media_id}/content`} style={{ display: 'block', marginBottom: 4 }} />
+                            <SignedAudio media={m.media_id} style={{ display: 'block', marginBottom: 4, maxWidth: 260 }} />
                           )}
                           {m.msg_type === 'LOCATION' || m.msg_type === 'LIVE_LOCATION' ? (
                             <div style={{ fontSize: 13 }}>

@@ -82,9 +82,13 @@ export default function StoryViewer({ stories, startIndex, meId, onClose, onReac
     return () => window.removeEventListener('keydown', onKey);
   }, [go, onClose]);
 
+  const [rxErr, setRxErr] = useState('');
   const sendReaction = async (r: string) => {
+    const prev = reaction;
     setReaction(r);
-    try { await reactToStory(story.id, r); onReact?.(story.id, r); } catch { /* keep optimistic */ }
+    setRxErr('');
+    try { await reactToStory(story.id, r); onReact?.(story.id, r); }
+    catch (e: any) { setReaction(prev); setRxErr(e?.message || 'Reaction failed'); }
   };
 
   if (!story) return null;
@@ -133,9 +137,12 @@ export default function StoryViewer({ stories, startIndex, meId, onClose, onReac
           {['❤️', '😂', '😮', '😢'].map((e) => (
             <button key={e} onClick={() => sendReaction(e)} style={{ background: 'none', border: 'none', fontSize: 22, cursor: 'pointer', opacity: reaction === e ? 1 : 0.75 }}>{e}</button>
           ))}
-          <input value={reply} onChange={(e) => setReply(e.target.value)} placeholder="Reply…" style={{ flex: 1, padding: '8px 12px', borderRadius: 20, border: 'none', background: 'rgba(255,255,255,.15)', color: '#fff', fontSize: 14 }} />
+          <input value={reply} onChange={(e) => setReply(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter' && reply.trim()) { sendReaction(`💬 ${reply.trim().slice(0, 60)}`); setReply(''); } }}
+            placeholder="Reply…" style={{ flex: 1, padding: '8px 12px', borderRadius: 20, border: 'none', background: 'rgba(255,255,255,.15)', color: '#fff', fontSize: 14 }} />
           <button className="btn ghost" style={{ color: '#fff' }} aria-label="Send reply" onClick={() => { if (reply.trim()) { sendReaction(`💬 ${reply.trim().slice(0, 60)}`); setReply(''); } }}><Send size={16} /></button>
         </div>
+        {rxErr && <div style={{ position: 'absolute', bottom: 64, left: 0, right: 0, textAlign: 'center', color: '#ffb4b4', fontSize: 12 }}>{rxErr}</div>}
       </div>
     </div>
   );

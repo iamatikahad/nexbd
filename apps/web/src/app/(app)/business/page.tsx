@@ -245,19 +245,35 @@ export default function BusinessPage() {
               )}
             </div>
           ) : (
-            <div className="card">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'start' }}>
-                <div>
-                  <h3 style={{ margin: 0 }}>{localizedName(business.name_bn, business.name)}</h3>
-                  <div className="muted" style={{ fontSize: 13 }}>{business.business_type} · {business.district}{business.upazila ? `, ${business.upazila}` : ''}</div>
-                  {business.address && <div className="muted" style={{ fontSize: 13 }}>{business.address}</div>}
-                  {business.phone && <div className="muted" style={{ fontSize: 13 }}>📞 {business.phone}</div>}
-                  {business.verified_at && <Badge>Verified business</Badge>}
+            <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
+              {/* Hero header */}
+              <div style={{ background: 'linear-gradient(120deg, var(--brand) 0%, #7c5cff 55%, #f2c14e 130%)', padding: '28px 24px', color: '#fff', display: 'flex', gap: 18, alignItems: 'center', flexWrap: 'wrap' }}>
+                <div style={{ width: 64, height: 64, borderRadius: 18, background: 'rgba(255,255,255,.18)', backdropFilter: 'blur(6px)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 26, fontWeight: 800, flexShrink: 0, border: '1px solid rgba(255,255,255,.25)' }}>
+                  {(business.name || 'B').charAt(0).toUpperCase()}
                 </div>
-                <Badge tone={statusTone(business.status)}>{business.status}</Badge>
+                <div style={{ flex: 1, minWidth: 200 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                    <h2 style={{ margin: 0, fontSize: 22, fontWeight: 800 }}>{localizedName(business.name_bn, business.name)}</h2>
+                    {business.verified_at && <span style={{ background: 'rgba(255,255,255,.2)', padding: '3px 10px', borderRadius: 20, fontSize: 11, fontWeight: 700 }}>✓ Verified</span>}
+                  </div>
+                  <div style={{ opacity: .85, fontSize: 13, marginTop: 4 }}>{business.business_type} · {business.district}{business.upazila ? `, ${business.upazila}` : ''}</div>
+                </div>
+                <span style={{ background: business.status === 'ACTIVE' ? 'rgba(16,185,129,.25)' : 'rgba(245,158,11,.3)', color: '#fff', padding: '6px 14px', borderRadius: 20, fontSize: 12, fontWeight: 700, border: '1px solid rgba(255,255,255,.3)' }}>{business.status}</span>
               </div>
-              {business.description && <p style={{ whiteSpace: 'pre-wrap' }}>{business.description}</p>}
-              {business.status !== 'ACTIVE' && <p className="muted" style={{ marginTop: 10 }}><Badge tone="warn">Pending verification</Badge> Ads and directory listing unlock after admin approval.</p>}
+              {/* Body */}
+              <div style={{ padding: '20px 24px' }}>
+              <div style={{ display: 'flex', gap: 18, flexWrap: 'wrap', fontSize: 13, color: 'var(--text-muted)', marginBottom: business.description ? 14 : 0 }}>
+                {business.address && <span>📍 {business.address}</span>}
+                {business.phone && <span>📞 {business.phone}</span>}
+                {business.email && <span>✉️ {business.email}</span>}
+              </div>
+              {business.description && <p style={{ whiteSpace: 'pre-wrap', margin: '0 0 14px', fontSize: 14, lineHeight: 1.6 }}>{business.description}</p>}
+              {business.status !== 'ACTIVE' && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, background: 'var(--bg-secondary)', border: '1px solid var(--border)', borderRadius: 12, padding: '12px 16px', marginBottom: 4 }}>
+                  <span style={{ fontSize: 18 }}>⏳</span>
+                  <div><strong style={{ fontSize: 13 }}>Pending verification</strong><div className="muted" style={{ fontSize: 12 }}>Ads and directory listing unlock after admin approval.</div></div>
+                </div>
+              )}
               {business.myRole === 'OWNER' && (
                 <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--border)' }}>
                   <div className="section-title" style={{ fontSize: 14 }}>Team · your role: {business.myRole}</div>
@@ -287,6 +303,7 @@ export default function BusinessPage() {
                   <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>Roles: OWNER/ADMIN manage everything · MANAGER manages orders & chat · STAFF views and replies.</div>
                 </div>
               )}
+              </div>
             </div>
           )}
         </div>
@@ -300,7 +317,10 @@ export default function BusinessPage() {
           </div>
           {directory.length === 0 && <Empty>No verified businesses found.</Empty>}
           {directory.map((b) => (
-            <div className="list-item" key={b.id}>
+            <div className="list-item" key={b.id} style={{ alignItems: 'center' }}>
+              <div style={{ width: 42, height: 42, borderRadius: 12, background: 'linear-gradient(135deg, var(--brand), #7c5cff)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: 16, flexShrink: 0 }}>
+                {(b.name || 'B').charAt(0).toUpperCase()}
+              </div>
               <div className="who">
                 <div className="name">{localizedName(b.name_bn, b.name)} {b.verified_at ? <Badge>✓ verified</Badge> : null}</div>
                 <div className="sub">{b.business_type} · {b.district} · @{b.owner_username}</div>
@@ -351,24 +371,28 @@ export default function BusinessPage() {
 
       {tab === 'analytics' && (
         <div className="grid cols-2">
-          <div className="card">
-            <div className="section-title">Ad campaigns</div>
-            {!analytics || analytics.ads.length === 0 ? <Empty>No ad data.</Empty> :
+          <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
+            <div style={{ padding: '14px 18px', borderBottom: '1px solid var(--border)', fontWeight: 700, fontSize: 14 }}>Ad campaigns</div>
+            <div style={{ padding: '6px 0' }}>
+            {!analytics || analytics.ads.length === 0 ? <div style={{ padding: '18px' }}><Empty>No ad data.</Empty></div> :
               analytics.ads.map((a) => (
                 <div className="list-item" key={a.status}>
                   <div className="who"><div className="name">{a.status}</div><div className="sub">{a.cnt} campaign{a.cnt === 1 ? '' : 's'}</div></div>
                   <strong>{fmtBdt(a.spent)}</strong>
                 </div>
               ))}
+            </div>
           </div>
-          <div className="card">
-            <div className="section-title">Sales (if you're also a seller)</div>
-            {!analytics?.orders ? <Empty>No seller order data.</Empty> : (
+          <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
+            <div style={{ padding: '14px 18px', borderBottom: '1px solid var(--border)', fontWeight: 700, fontSize: 14 }}>Sales (if you're also a seller)</div>
+            <div style={{ padding: '6px 0' }}>
+            {!analytics?.orders ? <div style={{ padding: '18px' }}><Empty>No seller order data.</Empty></div> : (
               <>
                 <div className="list-item"><span>Total orders</span><strong>{analytics.orders.orders}</strong></div>
                 <div className="list-item"><span>Revenue</span><strong>{fmtBdt(analytics.orders.revenue)}</strong></div>
               </>
             )}
+            </div>
           </div>
         </div>
       )}

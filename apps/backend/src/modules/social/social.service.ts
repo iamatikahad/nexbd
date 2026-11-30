@@ -658,4 +658,65 @@ export class SocialService {
     });
     return { deleted: true };
   }
+
+  // ---- Live streaming (self-hosted LiveKit) ----
+  private static readonly LK_API_KEY = process.env.LIVEKIT_API_KEY || 'devkey';
+  private static readonly LK_API_SECRET = process.env.LIVEKIT_API_SECRET || 'devsecret0123456789abcdef';
+  private static readonly LK_URL = process.env.LIVEKIT_URL || 'ws://localhost:7880';
+
+  private lkToken(identity: string, name: string, room: string, canPublish: boolean) {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const jwt = require('jsonwebtoken');
+    const now = Math.floor(Date.now() / 1000);
+    return jwt.sign({
+      iss: SocialService.LK_API_KEY, sub: identity, name,
+      nbf: now - 10, exp: now + 6 * 3600,
+      video: { room, roomJoin: true, canPublish, canSubscribe: true },
+    }, SocialService.LK_API_SECRET, { algorithm: 'HS256' });
+  }
+
+  async startLive(me: AuthUser, title: string) {
+    if (!title?.trim()) throw new BadRequestException('Title required');
+    const room = `live-${me.id}-${Date.now().toString(36)}`;
+    await this.oracle.execute(
+      `INSERT INTO live_streams (host_id, title, room_name, status) VALUES (:h, :t, :r, 'LIVE')`,
+      { h: me.id, t: title.trim().slice(0, 200), r: room });
+    const idRows = await this.oracle.query<{ id: number }>(
+      `SELECT id FROM live_streams WHERE room_name = :r`, { r: room });
+    const id = idRows[0]?.id;
+    return {
+      id, room, url: SocialService.LK_URL,
+      token: this.lkToken(String(me.id), me.username || `user-${me.id}`, room, true),
+    };
+  }
+
+  async activeLive() {
+    return this.oracle.query(
+      `SELECT l.id, l.title, l.room_name, l.started_at, l.viewer_count,
+              u.display_name AS host_name, u.username AS host_username, u.avatar_url AS host_avatar
+         FROM live_streams l JOIN users u ON u.id = l.host_id
+        WHERE l.status = 'LIVE' ORDER BY l.started_at DESC FETCH FIRST 20 ROWS ONLY`);
+  }
+
+  async endLive(me: AuthUser, id: number) {
+    const rows = await this.oracle.query<{ host_id: number }>(
+      `SELECT host_id FROM live_streams WHERE id = :id AND status = 'LIVE'`, { id });
+    if (!rows[0]) throw new NotFoundException('Live stream not found');
+    if (Number(rows[0].host_id) !== me.id && !me.roles.includes('ADMIN') && !me.roles.includes('SUPER_ADMIN')) {
+      throw new ForbiddenException('Not your stream');
+    }
+    await this.oracle.execute(
+      `UPDATE live_streams SET status = 'ENDED', ended_at = SYSTIMESTAMP WHERE id = :id`, { id });
+    return { ended: true };
+  }
+
+  async liveToken(me: AuthUser, room: string, canPublish = false) {
+    const rows = await this.oracle.query<{ status: string }>(
+      `SELECT status FROM live_streams WHERE room_name = :r`, { r: room });
+    if (!rows[0] || rows[0].status !== 'LIVE') throw new NotFoundException('Stream not live');
+    return {
+      url: SocialService.LK_URL, room,
+      token: this.lkToken(String(me.id), me.username || `user-${me.id}`, room, canPublish),
+    };
+  }
 }

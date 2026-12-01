@@ -215,8 +215,11 @@ function isActive(pathname: string, href: string) {
 function Shell({ me, children }: { me: Me; children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
-  const [theme, setTheme] = useState<'light' | 'dark'>(() =>
-    typeof document !== 'undefined' && document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light');
+  // SSR-safe default; real theme applied after mount to avoid hydration mismatch.
+  const [theme, setTheme] = useState<'light' | 'dark'>('light');
+  useEffect(() => {
+    setTheme(document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light');
+  }, []);
   // null/'' = sidebar nav hidden. Set to a section label to show ONLY that section.
   const [openSection, setOpenSection] = useState<string | null>(null);
   const [sidebarHidden, setSidebarHidden] = useState(false);
@@ -386,7 +389,11 @@ function Shell({ me, children }: { me: Me; children: React.ReactNode }) {
         <AppHeader me={me} theme={theme} onToggleTheme={toggleTheme} />
         {pathname === '/dashboard' && (
           <div className="card banner-card dash-hero">
-            <img src="/nxbd2.png" alt="NexBD — Bangladesh's All-in-One Super App" className="banner-bg" />
+            <picture>
+              <source srcSet="/nxbd2.webp" type="image/webp" />
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src="/nxbd2.jpg" alt="NexBD — Bangladesh's All-in-One Super App" className="banner-bg" />
+            </picture>
             <div className="banner-veil" />
             <div className="banner-text">
               <h1 className="banner-title">Welcome to <span className="bn-nex">Nex</span><span className="bn-bd">BD</span></h1>

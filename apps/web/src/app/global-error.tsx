@@ -1,7 +1,20 @@
 'use client';
 
+import { useEffect } from 'react';
+import { reportClientError } from '@/lib/error-report';
+
 // Root-level error boundary — catches failures even in the root layout.
-export default function GlobalError({ reset }: { error: Error; reset: () => void }) {
+export default function GlobalError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
+  useEffect(() => {
+    reportClientError({
+      kind: 'boundary:global',
+      message: error?.message,
+      stack: error?.stack,
+      componentStack: (error as { componentStack?: string })?.componentStack,
+      extra: { digest: error?.digest },
+    });
+  }, [error]);
+
   return (
     <html lang="bn">
       <body style={{ fontFamily: "system-ui, 'Segoe UI', sans-serif", margin: 0, minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#f6f8fc', color: '#17233d' }}>

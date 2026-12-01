@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { Heart, MessageCircle, Share2, Bookmark, Smile, Pencil, Pin, Archive, Trash2 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
@@ -68,6 +68,7 @@ function CommentThread({ postId, currentUserId, onCount }: { postId: number; cur
   const [text, setText] = useState('');
   const [replyTo, setReplyTo] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
   const load = async () => {
@@ -86,7 +87,8 @@ function CommentThread({ postId, currentUserId, onCount }: { postId: number; cur
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!text.trim()) return;
+    if (!text.trim() || busy) return;
+    setBusy(true);
     try {
       await createComment(postId, text.trim(), replyTo ?? undefined);
       setText('');
@@ -94,6 +96,8 @@ function CommentThread({ postId, currentUserId, onCount }: { postId: number; cur
       await load();
     } catch (err: any) {
       setError(err?.message || 'Failed to post comment');
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -122,7 +126,7 @@ function CommentThread({ postId, currentUserId, onCount }: { postId: number; cur
           value={text}
           onChange={(e) => setText(e.target.value)}
         />
-        <button className="btn" type="submit" disabled={!text.trim()}>Post</button>
+        <button className="btn" type="submit" disabled={!text.trim() || busy}>{busy ? 'Posting…' : 'Post'}</button>
       </form>
     </div>
   );
@@ -159,6 +163,7 @@ export default function PostCard({ post, currentUserId, onChanged, isFollowing, 
   const [error, setError] = useState('');
   const [showReactions, setShowReactions] = useState(false);
   const [myReaction, setMyReaction] = useState<Reaction | null>((post.myReaction as Reaction) ?? null);
+  const reactBusyRef = useRef(false);
   const [reactionCounts, setReactionCounts] = useState<Record<string, number>>({});
   const [followBusy, setFollowBusy] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -223,6 +228,8 @@ export default function PostCard({ post, currentUserId, onChanged, isFollowing, 
   };
 
   const onReact = async (r: Reaction) => {
+    if (reactBusyRef.current) return;
+    reactBusyRef.current = true;
     const prev = myReaction;
     setMyReaction(r);
     setShowReactions(false);
@@ -238,13 +245,18 @@ export default function PostCard({ post, currentUserId, onChanged, isFollowing, 
     } catch (e: any) {
       setMyReaction(prev);
       setError(e?.message || 'Reaction failed');
+    } finally {
+      reactBusyRef.current = false;
     }
   };
 
   const onUnreact = async () => {
+    if (reactBusyRef.current) return;
+    reactBusyRef.current = true;
     const prev = myReaction;
     setMyReaction(null);
     try { await clearReaction(post.id); } catch { setMyReaction(prev); }
+    finally { reactBusyRef.current = false; }
   };
 
   const onFlag = async (flag: 'pin' | 'archive', value: boolean) => {

@@ -630,9 +630,9 @@ export class UsersService {
       `SELECT
         (SELECT COUNT(*) FROM friendships WHERE status='ACCEPTED' AND deleted_at IS NULL
           AND ((user_id=:v AND friend_id=:t) OR (user_id=:t AND friend_id=:v))) AS friends,
-        (SELECT COUNT(*) FROM friend_requests WHERE status='PENDING' AND deleted_at IS NULL
+        (SELECT COUNT(*) FROM friend_requests WHERE status='PENDING'
           AND sender_id=:v AND receiver_id=:t) AS sent,
-        (SELECT COUNT(*) FROM friend_requests WHERE status='PENDING' AND deleted_at IS NULL
+        (SELECT COUNT(*) FROM friend_requests WHERE status='PENDING'
           AND sender_id=:t AND receiver_id=:v) AS received,
         (SELECT COUNT(*) FROM follows WHERE follower_id=:v AND followee_id=:t) AS following
        FROM dual`, { v: viewerId, t: targetId });

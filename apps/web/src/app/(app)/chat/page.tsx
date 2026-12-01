@@ -813,7 +813,20 @@ export default function ChatPage() {
     }, 2000);
   }
 
+  // Re-entry guard: rapid Enter/click while a send is in-flight must not
+  // produce duplicate messages (each call mints a new clientMsgId).
+  const sendBusyRef = useRef(false);
   async function send(opts?: { silent?: boolean; scheduledAt?: string; poll?: typeof pollCreator; msgType?: string; mediaId?: number; extra?: Record<string, unknown> }) {
+    if (sendBusyRef.current) return;
+    sendBusyRef.current = true;
+    try {
+      await doSend(opts);
+    } finally {
+      sendBusyRef.current = false;
+    }
+  }
+
+  async function doSend(opts?: { silent?: boolean; scheduledAt?: string; poll?: typeof pollCreator; msgType?: string; mediaId?: number; extra?: Record<string, unknown> }) {
     const text = draft;
     if (editing) {
       try {
@@ -880,6 +893,8 @@ export default function ChatPage() {
   async function sendQuickEmoji() {
     if (!activeId) return;
     const emoji = quickEmojiChar;
+    if (sendBusyRef.current) return;
+    sendBusyRef.current = true;
     const clientMsgId = crypto.randomUUID();
     try {
       await apiFetch(`/chat/conversations/${activeId}/messages`, {
@@ -890,6 +905,8 @@ export default function ChatPage() {
     } catch {
       setPending((prev) => [...prev, { clientMsgId, content: emoji, failed: false }]);
       setError('Message queued — will send when reconnected');
+    } finally {
+      sendBusyRef.current = false;
     }
   }
 

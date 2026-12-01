@@ -30,6 +30,44 @@ export class ApiRequestError extends Error {
   }
 }
 
+export class ApiTimeoutError extends Error {
+  constructor(public timeoutMs: number) {
+    super(`Request timed out after ${timeoutMs}ms`);
+    this.name = 'ApiTimeoutError';
+  }
+}
+
+export class ApiNetworkError extends Error {
+  constructor(public cause?: unknown) {
+    super('Network error — check your connection and try again');
+    this.name = 'ApiNetworkError';
+  }
+}
+
+export interface ApiFetchOptions {
+  /** Abort the request after this many ms (default: none). */
+  timeoutMs?: number;
+  /** External AbortSignal (e.g. component unmount / React Query). */
+  signal?: AbortSignal;
+}
+
+const DEFAULT_TIMEOUT_MS = 30_000;
+
+// Lazy import to avoid a circular dep — error-report has no api imports.
+let reportApiFailure: (path: string, method: string, kind: string, detail?: unknown) => void = () => {};
+if (typeof window !== 'undefined') {
+  // Dynamic require avoided; wire via a microtask-safe dynamic import.
+  void import('./error-report').then((m) => {
+    reportApiFailure = (path, method, kind, detail) =>
+      m.reportClientError({
+        kind: `api:${kind}`,
+        message: `${method} ${path} — ${kind}`,
+        apiPath: path,
+        extra: { method, detail: detail instanceof Error ? detail.message : detail },
+      });
+  });
+}
+
 let accessToken: string | null = null;
 let refreshToken: string | null = null;
 let onAuthFailure: (() => void) | null = null;
@@ -101,6 +139,7 @@ export async function apiFetch<T = unknown>(
   path: string,
   options: RequestInit = {},
   retry = true,
+  apiOpts: ApiFetchOptions = {},
 ): Promise<T> {
   const method = (options.method ?? 'GET').toUpperCase();
   const isGet = method === 'GET' && !options.body;
@@ -116,6 +155,8 @@ export async function apiFetch<T = unknown>(
     getCache.clear();
   }
 
+  const timeoutMs = apiOpts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+
   const doFetch = async (): Promise<T> => {
     const headers = new Headers(options.headers);
     if (!(options.body instanceof FormData) && !headers.has('Content-Type')) {
@@ -123,10 +164,34 @@ export async function apiFetch<T = unknown>(
     }
     if (accessToken) headers.set('Authorization', `Bearer ${accessToken}`);
 
-    const res = await fetch(`${API_URL}${path}`, { ...options, headers });
+    // Combine external signal + timeout into one AbortController.
+    const ctrl = new AbortController();
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; ctrl.abort(); }, timeoutMs);
+    const onExternalAbort = () => ctrl.abort();
+    if (apiOpts.signal) {
+      if (apiOpts.signal.aborted) ctrl.abort();
+      else apiOpts.signal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+
+    let res: Response;
+    try {
+      res = await fetch(`${API_URL}${path}`, { ...options, headers, signal: ctrl.signal });
+    } catch (e) {
+      if (timedOut) {
+        reportApiFailure(path, method, 'timeout', timeoutMs);
+        throw new ApiTimeoutError(timeoutMs);
+      }
+      if (apiOpts.signal?.aborted || ctrl.signal.aborted) throw e;
+      reportApiFailure(path, method, 'network', e);
+      throw new ApiNetworkError(e);
+    } finally {
+      clearTimeout(timer);
+      apiOpts.signal?.removeEventListener('abort', onExternalAbort);
+    }
 
     if (res.status === 401 && retry && (await tryRefresh())) {
-      return apiFetch<T>(path, options, false);
+      return apiFetch<T>(path, options, false, apiOpts);
     }
     if (res.status === 401 && !retry) {
       setTokens(null, null);

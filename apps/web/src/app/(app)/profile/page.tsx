@@ -201,8 +201,10 @@ export default function ProfilePage() {
     finally { setVerifBusy(false); }
   }
 
+  const [saving, setSaving] = useState(false);
   async function save() {
-    setMsg('');
+    if (saving) return;
+    setSaving(true); setMsg('');
     try {
       await apiFetch('/users/me', { method: 'PUT', body: JSON.stringify(form) });
       setEditing(false);
@@ -210,6 +212,8 @@ export default function ProfilePage() {
       load();
     } catch (err) {
       setMsg(err instanceof Error ? err.message : 'Save failed');
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -1669,7 +1673,7 @@ export default function ProfilePage() {
             <input className="input" placeholder="Bio" value={form.bio} onChange={(e) => setForm({ ...form, bio: e.target.value })} />
           </div>
           {msg && <div className="muted" style={{ marginTop: 8 }}>{msg}</div>}
-          <button className="btn" style={{ marginTop: 12 }} onClick={save}>Save changes</button>
+          <button className="btn" style={{ marginTop: 12 }} disabled={saving} onClick={save}>{saving ? 'Saving…' : 'Save changes'}</button>
         </div>
       )}
       {msg && !editing && <div className="muted">{msg}</div>}

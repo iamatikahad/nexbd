@@ -297,7 +297,13 @@ export class AuthService {
     const rows = await this.oracle.query<{ id: number }>(
       `SELECT id FROM users WHERE LOWER(email) = :e AND deleted_at IS NULL`, { e: normalized });
     if (!rows[0]) return { sent: true }; // account-enumeration protection
-    await this.otp.generateAndSend(normalized, 'RESET_PASSWORD', 'EMAIL');
+    try {
+      await this.otp.generateAndSend(normalized, 'RESET_PASSWORD', 'EMAIL');
+    } catch {
+      // Sanitized failure log — never expose OTP, email content, or SMTP details.
+      this.logger.warn(`Email OTP delivery failed for a registered account (SMTP unavailable/error)`);
+      // OTP row exists but is undeliverable — nobody can use it. Still generic response.
+    }
     return { sent: true };
   }
 

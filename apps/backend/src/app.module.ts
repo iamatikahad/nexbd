@@ -42,6 +42,7 @@ import { EntertainmentModule } from './modules/entertainment/entertainment.modul
 import { TravelModule } from './modules/travel/travel.module';
 import { SpecialDaysModule } from './modules/specialdays/specialdays.module';
 import { RealtimeModule } from './realtime/realtime.module';
+import { ObservabilityModule } from './modules/observability/observability.module';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
 import { RolesGuard } from './common/guards/roles.guard';
 import { ResponseInterceptor } from './common/response.interceptor';
@@ -69,6 +70,7 @@ import { AllExceptionsFilter } from './common/http-exception.filter';
     }),
     OracleModule,
     RealtimeModule,
+    ObservabilityModule,
     HealthModule,
     AuthModule,
     UsersModule,

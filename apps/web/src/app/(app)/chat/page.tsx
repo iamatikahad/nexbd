@@ -5,6 +5,7 @@ import { useSearchParams } from 'next/navigation';
 import { apiFetch, initAuthFromStorage } from '@/lib/api';
 import type { Socket } from 'socket.io-client';
 import { Badge, SignedImage, SignedAudio, SignedVideo, timeAgo } from '@/components/ui';
+import { playOnce, playLoop, stopLoop, getSoundPrefs } from '@/lib/sounds';
 import { Icon } from '@/components/icons';
 
 interface Conversation {
@@ -145,6 +146,20 @@ export default function ChatPage() {
   const [profileUser, setProfileUser] = useState<any | null>(null);
   const [activeCall, setActiveCall] = useState<any | null>(null);
   const [callStatus, setCallStatus] = useState<'idle' | 'outgoing' | 'incoming' | 'active'>('idle');
+  const [callPhase, setCallPhase] = useState<'connecting' | 'connected' | 'failed'>('connecting');
+  const [micOn, setMicOn] = useState(true);
+  const [camOn, setCamOn] = useState(true);
+  const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
+  const [localStream, setLocalStream] = useState<MediaStream | null>(null);
+  const pcRef = useRef<RTCPeerConnection | null>(null);
+  const localStreamRef = useRef<MediaStream | null>(null);
+  const callStatusRef = useRef(callStatus);
+  callStatusRef.current = callStatus;
+  const seenMsgIdsRef = useRef<Set<number>>(new Set());
+  const conversationsRef = useRef<Conversation[]>([]);
+  conversationsRef.current = conversations;
+  const localVideoRef = useRef<HTMLVideoElement>(null);
+  const remoteVideoRef = useRef<HTMLVideoElement>(null);
   const [memberSearchQ, setMemberSearchQ] = useState('');
   const [joinRequests, setJoinRequests] = useState<any[]>([]);
   const [invites, setInvites] = useState<any[]>([]);
@@ -553,6 +568,13 @@ export default function ChatPage() {
           }
           if (msg.poll_id) loadPollsFor([msg]);
         }
+        // Incoming message sound — skip own msgs, muted chats, dedupe by id.
+        if (msg.sender_id !== meId && !seenMsgIdsRef.current.has(msg.id)) {
+          seenMsgIdsRef.current.add(msg.id);
+          const conv = conversationsRef.current.find((c) => c.id === msg.conversation_id);
+          const muted = conv?.notify_mode === 'NONE' || (conv as any)?.notifyMode === 'NONE';
+          if (!muted && msg.conversation_id !== activeIdRef.current) playOnce('incomingMessage');
+        }
         scheduleConvReload();
       });
       socket.on('message:edited', (msg: Message & { conversation_id: number }) => {
@@ -614,18 +636,30 @@ export default function ChatPage() {
         setOnlineMap((prev) => ({ ...prev, [d.userId]: d.online }));
       });
       socket.on('call:incoming', (call: any) => {
+        stopLoop();
+        const ev = call.callType === 'VIDEO' ? 'incomingVideoCall' : 'incomingAudioCall';
+        playLoop(ev);
         if (call.conversationId === activeIdRef.current || true) {
           setActiveCall(call);
           setCallStatus('incoming');
+          // Auto-decline if unanswered within the ring window.
+          if (ringTimerRef.current) clearTimeout(ringTimerRef.current);
+          ringTimerRef.current = setTimeout(() => {
+            if (callStatusRef.current === 'incoming') rejectCall();
+          }, CALL_RING_TIMEOUT_MS);
         }
       });
-      socket.on('call:answered', () => setCallStatus('active'));
-      socket.on('call:rejected', () => { setActiveCall(null); setCallStatus('idle'); });
-      socket.on('call:ended', () => { setActiveCall(null); setCallStatus('idle'); });
-      socket.on('call:signal', (d: { callId: number; fromUserId: number; data: unknown }) => {
-        // WebRTC media path is not yet wired (needs TURN config) — signal payloads
-        // are relayed for future use; the call state machine remains functional.
-        void d;
+      socket.on('call:answered', () => {
+        stopLoop();
+        setCallStatus('active');
+        // Caller creates the offer once the callee has answered.
+        void makeOffer();
+      });
+      socket.on('call:rejected', () => { stopLoop(); cleanupCall(); });
+      socket.on('call:ended', () => { stopLoop(); cleanupCall(); });
+      socket.on('call:signal', (d: { callId: number; fromUserId: number; data: any }) => {
+        if (!activeCall || d.callId !== activeCall.callId) return;
+        void handleSignal(d.fromUserId, d.data);
       });
       socket.on('chat:request', () => { scheduleConvReload(); loadNotes(); });
       socket.on('member:role', () => { if (activeIdRef.current) loadMembers(activeIdRef.current); });
@@ -633,6 +667,10 @@ export default function ChatPage() {
     return () => { cancelled = true; socket?.disconnect(); socketRef.current = null; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [meId]);
+
+  useEffect(() => {
+    if (remoteVideoRef.current && remoteStream) remoteVideoRef.current.srcObject = remoteStream;
+  }, [remoteStream]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -828,6 +866,7 @@ export default function ChatPage() {
       await apiFetch(`/chat/conversations/${activeId}/messages`, {
         method: 'POST', body: JSON.stringify(body),
       });
+      if (!opts?.silent) playOnce('outgoingMessage');
       await loadMessages(activeId);
     } catch {
       // Offline queue: keep the message and retry on reconnect.
@@ -1434,6 +1473,161 @@ export default function ChatPage() {
   }
 
   // ---------- calls ----------
+  // ---------- WebRTC media ----------
+  const ICE_SERVERS: RTCIceServer[] = [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+    // TURN is injected at runtime from env (never hardcode secrets).
+    ...(process.env.NEXT_PUBLIC_TURN_URL ? [{
+      urls: process.env.NEXT_PUBLIC_TURN_URL,
+      username: process.env.NEXT_PUBLIC_TURN_USERNAME || undefined,
+      credential: process.env.NEXT_PUBLIC_TURN_CREDENTIAL || undefined,
+    }] : []),
+  ];
+  const CALL_RING_TIMEOUT_MS = 45_000;   // unanswered → auto-cancel
+  const CALL_ICETIMEOUT_MS = 30_000;     // no ICE connection → fail
+  const ringTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const iceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const iceRestartedRef = useRef(false);
+
+  function callPeer(): RTCPeerConnection | null { return pcRef.current; }
+
+  async function ensurePeer(): Promise<RTCPeerConnection | null> {
+    if (pcRef.current) return pcRef.current;
+    const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+    pcRef.current = pc;
+    pc.onicecandidate = (e) => {
+      if (e.candidate && activeCall) {
+        void sendSignal({ type: 'ice', candidate: e.candidate.toJSON() });
+      }
+    };
+    pc.ontrack = (e) => {
+      setRemoteStream(e.streams[0] ?? null);
+      setCallPhase('connected');
+    };
+    pc.onconnectionstatechange = () => {
+      const s = pc.connectionState;
+      if (s === 'connected') {
+        setCallPhase('connected');
+        iceRestartedRef.current = false;
+        if (iceTimerRef.current) clearTimeout(iceTimerRef.current);
+      } else if (s === 'failed') {
+        // One ICE restart attempt before declaring failure.
+        if (!iceRestartedRef.current) {
+          iceRestartedRef.current = true;
+          try { pc.restartIce(); } catch {}
+          if (iceTimerRef.current) clearTimeout(iceTimerRef.current);
+          iceTimerRef.current = setTimeout(() => {
+            if (pcRef.current === pc && pc.connectionState !== 'connected') {
+              setCallPhase('failed');
+            }
+          }, CALL_ICETIMEOUT_MS);
+        } else {
+          setCallPhase('failed');
+        }
+      } else if (s === 'disconnected') {
+        // transient — give it a moment before failing
+        if (iceTimerRef.current) clearTimeout(iceTimerRef.current);
+        iceTimerRef.current = setTimeout(() => {
+          if (pcRef.current === pc && pc.connectionState === 'disconnected') {
+            setCallPhase('failed');
+          }
+        }, CALL_ICETIMEOUT_MS);
+      }
+    };
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: true,
+        video: activeCall?.callType === 'VIDEO',
+      });
+      setLocalStream(stream);
+      localStreamRef.current = stream;
+      stream.getTracks().forEach((t) => pc.addTrack(t, stream));
+      if (localVideoRef.current) localVideoRef.current.srcObject = stream;
+    } catch {
+      setCallPhase('failed');
+      setError('Camera/microphone permission denied');
+    }
+    return pc;
+  }
+
+  function peerTargetId(): number | null {
+    if (!activeCall) return null;
+    // Caller signals the other member; callee signals the caller.
+    if (activeCall.callerId === meId) return otherMember?.user_id ?? null;
+    return Number(activeCall.callerId);
+  }
+
+  async function sendSignal(data: any) {
+    if (!activeCall) return;
+    const target = peerTargetId();
+    if (!target) return;
+    try {
+      await apiFetch(`/chat/calls/${activeCall.callId}/signal`, {
+        method: 'POST',
+        body: JSON.stringify({ targetUserId: target, data }),
+      });
+    } catch { /* signal relay failure — ICE will retry */ }
+  }
+
+  async function makeOffer() {
+    const pc = await ensurePeer();
+    if (!pc || pc.signalingState !== 'stable') return;
+    try {
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      await sendSignal({ type: 'offer', sdp: offer.sdp });
+      setCallPhase('connecting');
+    } catch { setCallPhase('failed'); }
+  }
+
+  async function handleSignal(fromUserId: number, data: any) {
+    if (!data?.type) return;
+    const pc = await ensurePeer();
+    if (!pc) return;
+    try {
+      if (data.type === 'offer') {
+        await pc.setRemoteDescription({ type: 'offer', sdp: data.sdp });
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+        await sendSignal({ type: 'answer', sdp: answer.sdp });
+      } else if (data.type === 'answer') {
+        await pc.setRemoteDescription({ type: 'answer', sdp: data.sdp });
+      } else if (data.type === 'ice' && data.candidate) {
+        await pc.addIceCandidate(data.candidate);
+      }
+    } catch { setCallPhase('failed'); }
+  }
+
+  function cleanupCall() {
+    stopLoop();
+    if (ringTimerRef.current) { clearTimeout(ringTimerRef.current); ringTimerRef.current = null; }
+    if (iceTimerRef.current) { clearTimeout(iceTimerRef.current); iceTimerRef.current = null; }
+    iceRestartedRef.current = false;
+    try { pcRef.current?.close(); } catch {}
+    pcRef.current = null;
+    localStreamRef.current?.getTracks().forEach((t) => t.stop());
+    localStreamRef.current = null;
+    setLocalStream(null);
+    setRemoteStream(null);
+    setActiveCall(null);
+    setCallStatus('idle');
+    setCallPhase('connecting');
+    setMicOn(true); setCamOn(true);
+  }
+
+  function toggleMic() {
+    const next = !micOn;
+    localStreamRef.current?.getAudioTracks().forEach((t) => { t.enabled = next; });
+    setMicOn(next);
+  }
+
+  function toggleCam() {
+    const next = !camOn;
+    localStreamRef.current?.getVideoTracks().forEach((t) => { t.enabled = next; });
+    setCamOn(next);
+  }
+
   async function startCall(callType: 'VOICE' | 'VIDEO') {
     if (!activeId) return;
     try {
@@ -1442,6 +1636,14 @@ export default function ChatPage() {
       });
       setActiveCall(call);
       setCallStatus('outgoing');
+      playLoop(callType === 'VIDEO' ? 'outgoingVideoCall' : 'outgoingAudioCall');
+      // Auto-cancel if unanswered within the ring window.
+      if (ringTimerRef.current) clearTimeout(ringTimerRef.current);
+      ringTimerRef.current = setTimeout(() => {
+        if (callStatusRef.current === 'outgoing' || callStatusRef.current === 'incoming') endCall();
+      }, CALL_RING_TIMEOUT_MS);
+      // Pre-warm peer + local media so offer is instant on answer.
+      void ensurePeer();
     } catch (e) { setError(e instanceof Error ? e.message : 'Call failed'); }
   }
 
@@ -1450,19 +1652,21 @@ export default function ChatPage() {
     try {
       await apiFetch(`/chat/calls/${activeCall.callId}/answer`, { method: 'POST' });
       setCallStatus('active');
+      // Callee waits for the caller's offer via call:signal.
+      void ensurePeer();
     } catch (e) { setError(e instanceof Error ? e.message : 'Answer failed'); }
   }
 
   async function rejectCall() {
     if (!activeCall) return;
     try { await apiFetch(`/chat/calls/${activeCall.callId}/reject`, { method: 'POST' }); } catch {}
-    setActiveCall(null); setCallStatus('idle');
+    cleanupCall();
   }
 
   async function endCall() {
     if (!activeCall) return;
     try { await apiFetch(`/chat/calls/${activeCall.callId}/end`, { method: 'POST' }); } catch {}
-    setActiveCall(null); setCallStatus('idle');
+    cleanupCall();
   }
 
   // ---------- profile ----------
@@ -3053,9 +3257,21 @@ export default function ChatPage() {
             <div className="call-status">
               {callStatus === 'outgoing' && `Calling… ${activeCall.callType === 'VIDEO' ? 'video' : 'voice'}`}
               {callStatus === 'incoming' && `Incoming ${activeCall.callType === 'VIDEO' ? 'video' : 'voice'} call`}
-              {callStatus === 'active' && 'Connected'}
+              {callStatus === 'active' && callPhase === 'connected' && 'Connected'}
+              {callStatus === 'active' && callPhase === 'connecting' && 'Connecting media…'}
+              {callStatus === 'active' && callPhase === 'failed' && 'Media failed — check network/permissions'}
             </div>
-            <div className="call-actions">
+            {(remoteStream || localStream) && (
+              <div style={{ position: 'relative', width: '100%', maxWidth: 360, margin: '0 auto 10px', background: '#000', borderRadius: 12, overflow: 'hidden', aspectRatio: '4/3' }}>
+                {remoteStream
+                  ? <video ref={remoteVideoRef} autoPlay playsInline style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                  : <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontSize: 13 }}>Waiting for remote media…</div>}
+                {localStream && activeCall.callType === 'VIDEO' && (
+                  <video ref={localVideoRef} autoPlay playsInline muted style={{ position: 'absolute', bottom: 8, right: 8, width: 84, height: 63, objectFit: 'cover', borderRadius: 8, border: '2px solid rgba(255,255,255,.6)' }} />
+                )}
+              </div>
+            )}
+            <div className="call-actions" style={{ gap: 14 }}>
               {callStatus === 'incoming' && (
                 <>
                   <button className="call-btn decline" aria-label="Decline call" title="Decline" onClick={rejectCall}>
@@ -3067,13 +3283,32 @@ export default function ChatPage() {
                 </>
               )}
               {(callStatus === 'outgoing' || callStatus === 'active') && (
-                <button className="call-btn decline" aria-label="End call" title="End call" onClick={endCall}>
-                  <Icon name="phoneoff" size={22} />
-                </button>
+                <>
+                  {callStatus === 'active' && (
+                    <>
+                      <button className="call-btn" aria-label={micOn ? 'Mute mic' : 'Unmute mic'} title={micOn ? 'Mute' : 'Unmute'} onClick={toggleMic}
+                        style={{ background: micOn ? 'rgba(255,255,255,.15)' : '#FF3B30' }}>
+                        <Icon name={micOn ? 'mic' : 'micoff'} size={20} />
+                      </button>
+                      {activeCall.callType === 'VIDEO' && (
+                        <button className="call-btn" aria-label={camOn ? 'Camera off' : 'Camera on'} title={camOn ? 'Cam off' : 'Cam on'} onClick={toggleCam}
+                          style={{ background: camOn ? 'rgba(255,255,255,.15)' : '#FF3B30' }}>
+                          <Icon name="video" size={20} />
+                        </button>
+                      )}
+                    </>
+                  )}
+                  <button className="call-btn decline" aria-label="End call" title="End call" onClick={endCall}>
+                    <Icon name="phoneoff" size={22} />
+                  </button>
+                </>
               )}
             </div>
-            {callStatus === 'active' && (
-              <div className="call-note">Signaling active · media requires WebRTC config (TURN)</div>
+            {callStatus === 'active' && callPhase === 'connecting' && (
+              <div className="call-note">Negotiating media…</div>
+            )}
+            {callStatus === 'active' && callPhase === 'failed' && (
+              <div className="call-note">Media connection failed — check camera/mic permissions and network.</div>
             )}
           </div>
         </div>

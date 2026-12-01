@@ -1,0 +1,27 @@
+# coturn configuration — NexBD LiveKit TURN relay
+# Secrets come from environment / secrets manager — never hardcode in repo.
+
+listening-port=3478
+tls-listening-port=5349
+fingerprint
+lt-cred-mech
+# Time-limited credentials: use use-auth-secret + REST API instead of static user:
+# use-auth-secret
+# static-auth-secret=<TURN_REST_SECRET>
+realm=live.nexbd.app
+server-name=live.nexbd.app
+
+# Relay ports (must match firewall rules)
+min-port=49152
+max-port=65535
+
+# External IP — set to the VPS public IP (or leave commented if 1:1 NAT)
+# external-ip=<PUBLIC_IP>
+
+# TLS (recommended for 5349)
+cert=/etc/coturn/fullchain.pem
+pkey=/etc/coturn/privkey.pem
+
+# Logging
+log-file=stdout
+verbose

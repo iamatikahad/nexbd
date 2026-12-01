@@ -1,0 +1,32 @@
+# NexBD LiveKit + coturn — self-hosted production stack
+# Usage: cp .env.example .env  → fill secrets → docker compose up -d
+# Never commit .env. LiveKit API secret stays server-side only.
+
+services:
+  livekit:
+    image: livekit/livekit-server:v1.13.11
+    restart: unless-stopped
+    command: --config /etc/livekit.yaml
+    ports:
+      - "7880:7880"        # HTTP API + WebSocket signaling (TLS via reverse proxy)
+      - "7881:7881"        # ICE over TCP
+      - "7882-7900:7882-7900/udp"  # WebRTC media (UDP)
+    volumes:
+      - ./livekit.yaml:/etc/livekit.yaml:ro
+    environment:
+      LIVEKIT_KEYS: "${LIVEKIT_API_KEY}: ${LIVEKIT_API_SECRET}"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:7880/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  coturn:
+    image: coturn/coturn:4.6
+    restart: unless-stopped
+    network_mode: host   # TURN needs full UDP port range
+    volumes:
+      - ./coturn/turnserver.conf:/etc/coturn/turnserver.conf:ro
+    command: ["-c", "/etc/coturn/turnserver.conf"]
+    depends_on:
+      - livekit
